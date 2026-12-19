@@ -1,0 +1,12 @@
+{
+  "_comment": "App 家族请求契约模板（真机抓包）。sign 只覆盖 (appId,t)，且服务端不校验；沿用原值即可（实测 2026-12-19 code:0）。",
+  "appId": "ba660596c1d911ebabac005056883e3e",
+  "t": "1797628072835",
+  "sign": "zubTWhfMdFjPxqIA6iIBmSOIC3o1ePGB2HISjYkOZaZ2yn8lwDNWz72QUxiZgFfzckMBNQojalt6us7Jypw56Y5texUMxumB1zth__YXWqeJVpCI13XZiLSrlSrQFUXSRbsx5SUegPaPCYpefwS60664Aw54crbjS67plVwWEXs7xD_0UzCX5liwbAZmIHsogCG2Vi3JcLo3RndC3ak_7iTW3MV4B52E6zFziuVXKIs2tG4he3Mp9Ll7SEgZWPU0aQDkWIweYg6q6uWVB3iTqfyGh_XniDrhniOHYZcp6Sig5KYXqJ6lZwPN7soqDjMMpqN5r1Y0espPB82jp5vL9A==",
+  "headers": {
+    "app": "mxbc",
+    "appchannel": "mxbc",
+    "appversion": "3.3.67",
+    "User-Agent": "HONOR LGE-AN00 Android15 API35"
+  }
+}

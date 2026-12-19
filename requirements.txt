@@ -1,0 +1,16 @@
+# 蜜雪线（mixue/）的依赖 —— 这条线自成一体，只装这一份就够
+#
+#   pip install -r mixue\requirements.txt
+#   python -m playwright install chromium      # 只在"过滑块"那步报错缺浏览器时才需要
+#
+Pillow>=10.0.0
+
+# 抖动算法（灰阶 → 1bit）走 numpy
+numpy>=1.24.0
+
+# 打开官方人机校验页（滑块由本人拖动）
+playwright>=1.40.0
+
+# 蜜雪线的 RSA 签名（App 家族）。注意：实测服务端**不校验**这个签名，
+# 只有需要"长得像 App"时才用得到；不装也能跑。
+# cryptography>=41.0.0

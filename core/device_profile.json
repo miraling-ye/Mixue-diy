@@ -1,0 +1,33 @@
+{
+  "_comment": "真机（Android 15 / LGE-AN00 / Adreno 730）浏览器实测指纹，用于 PC 端伪装。来源：真机探针页实测。",
+  "platform": "Linux armv81",
+  "vendor": "Google Inc.",
+  "languages": [
+    "zh-CN",
+    "en-US"
+  ],
+  "language": "zh-CN",
+  "maxTouchPoints": 5,
+  "hardwareConcurrency": 8,
+  "deviceMemory": 8,
+  "screen": {
+    "w": 377,
+    "h": 820,
+    "aw": 377,
+    "ah": 820,
+    "colorDepth": 24,
+    "pixelDepth": 24,
+    "orientation": "portrait-primary",
+    "availLeft": 0,
+    "availTop": 0
+  },
+  "dpr": 3.25,
+  "webgl": {
+    "vendor": "WebKit",
+    "renderer": "WebKit WebGL",
+    "version": "WebGL 1.0 (OpenGL ES 2.0 Chromium)",
+    "shading": "WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)",
+    "unmaskedVendor": "Google Inc. (Qualcomm)",
+    "unmaskedRenderer": "ANGLE (Qualcomm, Adreno (TM) 730, OpenGL ES 3.2)"
+  }
+}

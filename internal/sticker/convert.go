@@ -1,0 +1,636 @@
+package sticker
+
+import (
+	"bytes"
+	"fmt"
+	"image"
+	"image/color"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"math"
+	"sort"
+
+	_ "golang.org/x/image/bmp"
+	xdraw "golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
+)
+
+// Options configures arbitrary image -> strict 1-bit cup sticker conversion.
+type Options struct {
+	Fit         string  // "contain" | "cover" | "stretch"
+	Trim        bool    // trim near-white margins before placing
+	Mode        string  // "binary" | "dots" | "atkinson" | "sketch" | "fs" | "sierra3" | "burkes" | "bayer8"
+	Threshold   int     // 0..255 for binary/dots
+	Density     int     // dot matrix block size (2..24)
+	Pattern     string  // dot matrix shape: "circle" | "diamond" | "cross" | "grid"
+	Level       string  // "raw" | "stretch"
+	Lo          float64 // stretch low point (default 100)
+	Hi          float64 // stretch high point (default 240)
+	Gamma       float64 // gamma after stretch (default 1.0)
+	Strength    float64 // error diffusion strength (default 1.0)
+	Sharpen     float64 // unsharp mask amount before dithering (0..2.0)
+	Invert      bool    // invert output
+	SketchRad   int     // Sauvola window radius for sketch mode (default 15)
+	SketchK     float64 // Sauvola k sensitivity (default 0.22)
+	EdgeBoost   float64 // Sobel/DoG edge darkening for sketch mode (default 0.35)
+}
+
+// DefaultOptions returns the recommended Atkinson preset.
+func DefaultOptions() Options {
+	return Options{
+		Fit:       "contain",
+		Trim:      true,
+		Mode:      "atkinson",
+		Threshold: 128,
+		Density:   6,
+		Pattern:   "circle",
+		Level:     "stretch",
+		Lo:        100,
+		Hi:        240,
+		Gamma:     1.0,
+		Strength:  1.0,
+		Sharpen:   0.35,
+		SketchRad: 15,
+		SketchK:   0.22,
+		EdgeBoost: 0.35,
+	}
+}
+
+// Presets maps named presets to Options (shared by CLI and API).
+var Presets = map[string]Options{
+	"atkinson240": {
+		Fit: "contain", Trim: true, Mode: "atkinson",
+		Level: "stretch", Lo: 100, Hi: 240, Gamma: 1.0, Strength: 1.0, Sharpen: 0,
+	},
+	"atkinson_hd": {
+		Fit: "contain", Trim: true, Mode: "atkinson",
+		Level: "stretch", Lo: 85, Hi: 235, Gamma: 1.05, Strength: 1.0, Sharpen: 0.45,
+	},
+	"atkinson_raw": {
+		Fit: "contain", Trim: true, Mode: "atkinson",
+		Level: "raw", Strength: 1.0,
+	},
+	"sketch": {
+		Fit: "contain", Trim: true, Mode: "sketch",
+		SketchRad: 15, SketchK: 0.22, EdgeBoost: 0.35,
+	},
+	"fs240": {
+		Fit: "contain", Trim: true, Mode: "fs",
+		Level: "stretch", Lo: 100, Hi: 240, Gamma: 1.0, Strength: 1.0,
+	},
+	"bayer8": {
+		Fit: "contain", Trim: true, Mode: "bayer8",
+		Level: "raw",
+	},
+	"threshold": {
+		Fit: "contain", Trim: true, Mode: "binary",
+		Threshold: 128,
+	},
+	"threshold150": {
+		Fit: "contain", Trim: true, Mode: "binary",
+		Threshold: 150,
+	},
+}
+
+// PresetNames returns sorted preset keys.
+func PresetNames() []string {
+	names := make([]string, 0, len(Presets))
+	for k := range Presets {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// DecodeImage decodes PNG, JPEG, GIF, WebP, or BMP bytes.
+func DecodeImage(data []byte) (image.Image, string, error) {
+	return image.Decode(bytes.NewReader(data))
+}
+
+// ToStrictBytes converts any image into a strict 900x1230 1-bit grayscale 203 DPI PNG.
+func ToStrictBytes(src image.Image, opts Options) ([]byte, error) {
+	if opts.Fit == "" {
+		opts.Fit = "contain"
+	}
+	if opts.Mode == "" {
+		opts.Mode = "binary"
+	}
+	if opts.Threshold == 0 {
+		opts.Threshold = 128
+	}
+	if opts.Strength == 0 {
+		opts.Strength = 1.0
+	}
+	if opts.Gamma == 0 {
+		opts.Gamma = 1.0
+	}
+	if opts.Hi <= opts.Lo {
+		opts.Lo, opts.Hi = 100, 240
+	}
+	if opts.Density < 2 {
+		opts.Density = 6
+	}
+	if opts.SketchRad < 3 {
+		opts.SketchRad = 15
+	}
+	if opts.SketchK <= 0 {
+		opts.SketchK = 0.22
+	}
+
+	flat := CompositeWhite(src)
+	if opts.Trim {
+		flat = TrimWhite(flat, 246)
+	}
+	canvas := Place(flat, opts.Fit, Width, Height)
+	luma := LumaArray(canvas)
+
+	if opts.Sharpen > 0 && (opts.Mode == "atkinson" || opts.Mode == "fs" || opts.Mode == "sierra3" || opts.Mode == "burkes") {
+		luma = UnsharpMask(luma, Width, Height, opts.Sharpen)
+	}
+
+	var blackMask []bool
+	switch opts.Mode {
+	case "binary":
+		blackMask = make([]bool, Width*Height)
+		thr := float64(opts.Threshold)
+		for i, v := range luma {
+			blackMask[i] = v < thr
+		}
+	case "dots":
+		blackMask = DotMatrixMask(luma, Width, Height, opts.Density, float64(opts.Threshold), opts.Pattern)
+	case "sketch":
+		blackMask = SketchMask(luma, Width, Height, opts.SketchRad, opts.SketchK, opts.EdgeBoost)
+	case "bayer8":
+		l := applyLevels(luma, opts.Level, opts.Lo, opts.Hi, opts.Gamma)
+		blackMask = Bayer8Mask(l, Width, Height)
+	case "atkinson", "fs", "sierra3", "burkes":
+		l := applyLevels(luma, opts.Level, opts.Lo, opts.Hi, opts.Gamma)
+		blackMask = DiffuseMask(l, Width, Height, opts.Mode, opts.Strength, true)
+	default:
+		return nil, fmt.Errorf("未知转换模式: %s", opts.Mode)
+	}
+
+	px := make([]uint8, Width*Height)
+	for i, isBlack := range blackMask {
+		if opts.Invert {
+			isBlack = !isBlack
+		}
+		if isBlack {
+			px[i] = 0
+		} else {
+			px[i] = 255
+		}
+	}
+	return Pack1BitPNG(px, Width, Height)
+}
+
+// CompositeWhite flattens alpha onto pure white (255, 255, 255).
+func CompositeWhite(src image.Image) *image.RGBA {
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			r16, g16, b16, a16 := src.At(b.Min.X+x, b.Min.Y+y).RGBA()
+			// RGBA() returns alpha-premultiplied 16-bit values [0..65535].
+			// Compositing over white: out = premul + (65535 - a16)
+			invA := 65535 - a16
+			r := uint8((r16 + invA) >> 8)
+			g := uint8((g16 + invA) >> 8)
+			bl := uint8((b16 + invA) >> 8)
+			dst.SetRGBA(x, y, color.RGBA{R: r, G: g, B: bl, A: 255})
+		}
+	}
+	return dst
+}
+
+// TrimWhite crops near-white margins (luma >= thr) with a small 1% padding.
+func TrimWhite(src *image.RGBA, thr float64) *image.RGBA {
+	w, h := src.Bounds().Dx(), src.Bounds().Dy()
+	minX, minY, maxX, maxY := w, h, -1, -1
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			off := src.PixOffset(x, y)
+			l := float64(src.Pix[off])*0.299 + float64(src.Pix[off+1])*0.587 + float64(src.Pix[off+2])*0.114
+			if l < thr {
+				if x < minX {
+					minX = x
+				}
+				if y < minY {
+					minY = y
+				}
+				if x > maxX {
+					maxX = x
+				}
+				if y > maxY {
+					maxY = y
+				}
+			}
+		}
+	}
+	if maxX < minX || maxY < minY {
+		return src
+	}
+	pad := int(0.01 * float64(maxInt(w, h)))
+	if pad < 2 {
+		pad = 2
+	}
+	minX = maxInt(0, minX-pad)
+	minY = maxInt(0, minY-pad)
+	maxX = minInt(w-1, maxX+pad)
+	maxY = minInt(h-1, maxY+pad)
+	cw, ch := maxX-minX+1, maxY-minY+1
+	if cw <= 32 || ch <= 32 {
+		return src
+	}
+	out := image.NewRGBA(image.Rect(0, 0, cw, ch))
+	xdraw.Copy(out, image.Point{}, src, image.Rect(minX, minY, maxX+1, maxY+1), xdraw.Src, nil)
+	return out
+}
+
+// Place scales and places src onto a white w x h canvas using contain, cover, or stretch.
+func Place(src *image.RGBA, fit string, w, h int) *image.RGBA {
+	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	for i := 0; i < len(dst.Pix); i++ {
+		dst.Pix[i] = 255
+	}
+	if sw == 0 || sh == 0 {
+		return dst
+	}
+	if fit == "stretch" {
+		if sw == w && sh == h {
+			copy(dst.Pix, src.Pix)
+			return dst
+		}
+		xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), xdraw.Src, nil)
+		return dst
+	}
+
+	sx := float64(w) / float64(sw)
+	sy := float64(h) / float64(sh)
+	scale := sx
+	if fit == "contain" {
+		if sy < scale {
+			scale = sy
+		}
+	} else { // cover
+		if sy > scale {
+			scale = sy
+		}
+	}
+	nw := maxInt(1, int(math.Round(float64(sw)*scale)))
+	nh := maxInt(1, int(math.Round(float64(sh)*scale)))
+
+	scaled := image.NewRGBA(image.Rect(0, 0, nw, nh))
+	xdraw.CatmullRom.Scale(scaled, scaled.Bounds(), src, src.Bounds(), xdraw.Src, nil)
+
+	if fit == "cover" {
+		ox := (nw - w) / 2
+		oy := (nh - h) / 2
+		xdraw.Copy(dst, image.Point{}, scaled, image.Rect(ox, oy, ox+w, oy+h), xdraw.Src, nil)
+	} else {
+		ox := (w - nw) / 2
+		oy := (h - nh) / 2
+		xdraw.Copy(dst, image.Point{X: ox, Y: oy}, scaled, scaled.Bounds(), xdraw.Src, nil)
+	}
+	return dst
+}
+
+// LumaArray computes ITU-R 601-2 luminance (0..255) for an RGBA image.
+func LumaArray(img *image.RGBA) []float64 {
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
+	out := make([]float64, w*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			off := img.PixOffset(x, y)
+			out[y*w+x] = float64(img.Pix[off])*0.299 +
+				float64(img.Pix[off+1])*0.587 +
+				float64(img.Pix[off+2])*0.114
+		}
+	}
+	return out
+}
+
+// UnsharpMask enhances fine edges before 1-bit dithering so thermal prints stay crisp.
+func UnsharpMask(luma []float64, w, h int, amount float64) []float64 {
+	if amount <= 0 {
+		return luma
+	}
+	// Fast 3x3 Gaussian blur: [1 2 1; 2 4 2; 1 2 1] / 16
+	out := make([]float64, len(luma))
+	for y := 0; y < h; y++ {
+		y0 := maxInt(0, y-1)
+		y2 := minInt(h-1, y+1)
+		for x := 0; x < w; x++ {
+			x0 := maxInt(0, x-1)
+			x2 := minInt(w-1, x+1)
+			blur := (luma[y0*w+x0] + 2*luma[y0*w+x] + luma[y0*w+x2] +
+				2*luma[y*w+x0] + 4*luma[y*w+x] + 2*luma[y*w+x2] +
+				luma[y2*w+x0] + 2*luma[y2*w+x] + luma[y2*w+x2]) / 16.0
+			v := luma[y*w+x] + amount*(luma[y*w+x]-blur)
+			if v < 0 {
+				v = 0
+			} else if v > 255 {
+				v = 255
+			}
+			out[y*w+x] = v
+		}
+	}
+	return out
+}
+
+func applyLevels(luma []float64, level string, lo, hi, gamma float64) []float64 {
+	out := make([]float64, len(luma))
+	if level != "stretch" || hi <= lo {
+		copy(out, luma)
+		return out
+	}
+	span := hi - lo
+	for i, v := range luma {
+		t := (v - lo) / span
+		if t < 0 {
+			t = 0
+		} else if t > 1 {
+			t = 1
+		}
+		if gamma != 1.0 && gamma > 0 {
+			t = math.Pow(t, gamma)
+		}
+		out[i] = t * 255.0
+	}
+	return out
+}
+
+type diffTap struct {
+	dx, dy int
+	wt     float64
+}
+
+// DiffuseMask performs serpentine error diffusion (atkinson, fs, sierra3, burkes).
+// Returns true for black pixels.
+func DiffuseMask(luma []float64, w, h int, method string, strength float64, serpentine bool) []bool {
+	buf := make([]float64, len(luma))
+	copy(buf, luma)
+	out := make([]bool, w*h)
+
+	var kern []diffTap
+	var div float64
+	switch method {
+	case "atkinson":
+		kern = []diffTap{{1, 0, 1}, {2, 0, 1}, {-1, 1, 1}, {0, 1, 1}, {1, 1, 1}, {0, 2, 1}}
+		div = 8.0
+	case "sierra3":
+		kern = []diffTap{
+			{1, 0, 5}, {2, 0, 3},
+			{-2, 1, 2}, {-1, 1, 4}, {0, 1, 5}, {1, 1, 4}, {2, 1, 2},
+			{-1, 2, 3}, {0, 2, 2}, {1, 2, 1},
+		}
+		div = 32.0
+	case "burkes":
+		kern = []diffTap{
+			{1, 0, 8}, {2, 0, 4},
+			{-2, 1, 2}, {-1, 1, 4}, {0, 1, 8}, {1, 1, 4}, {2, 1, 2},
+		}
+		div = 32.0
+	default: // fs
+		kern = []diffTap{{1, 0, 7}, {-1, 1, 3}, {0, 1, 5}, {1, 1, 1}}
+		div = 16.0
+	}
+
+	for y := 0; y < h; y++ {
+		rev := serpentine && (y&1 == 1)
+		start, end, step := 0, w, 1
+		if rev {
+			start, end, step = w-1, -1, -1
+		}
+		for x := start; x != end; x += step {
+			idx := y*w + x
+			old := buf[idx]
+			var nw float64
+			if old >= 128.0 {
+				nw = 255.0
+			} else {
+				nw = 0.0
+				out[idx] = true
+			}
+			errVal := (old - nw) * strength / div
+			if errVal == 0 {
+				continue
+			}
+			for _, t := range kern {
+				nx := x + t.dx
+				if rev {
+					nx = x - t.dx
+				}
+				if nx < 0 || nx >= w {
+					continue
+				}
+				ny := y + t.dy
+				if ny >= h {
+					continue
+				}
+				buf[ny*w+nx] += errVal * t.wt
+			}
+		}
+	}
+	return out
+}
+
+var bayer8 = [8][8]float64{
+	{0, 32, 8, 40, 2, 34, 10, 42},
+	{48, 16, 56, 24, 50, 18, 58, 26},
+	{12, 44, 4, 36, 14, 46, 6, 38},
+	{60, 28, 52, 20, 62, 30, 54, 22},
+	{3, 35, 11, 43, 1, 33, 9, 41},
+	{51, 19, 59, 27, 49, 17, 57, 25},
+	{15, 47, 7, 39, 13, 45, 5, 37},
+	{63, 31, 55, 23, 61, 29, 53, 21},
+}
+
+// Bayer8Mask performs 8x8 ordered Bayer dithering.
+func Bayer8Mask(luma []float64, w, h int) []bool {
+	out := make([]bool, w*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			thr := (bayer8[y&7][x&7] + 0.5) * (255.0 / 64.0)
+			out[y*w+x] = luma[y*w+x] < thr
+		}
+	}
+	return out
+}
+
+// SketchMask implements Scheme 2: Sauvola Adaptive Local Thresholding using O(1)
+// integral images + Sobel edge enhancement. Eliminates uneven shadow blobs and turns
+// photos or colored illustrations into crisp manga-like line art for 203 DPI printing.
+func SketchMask(luma []float64, w, h int, radius int, k float64, edgeBoost float64) []bool {
+	if radius < 3 {
+		radius = 15
+	}
+	if k <= 0 {
+		k = 0.22
+	}
+
+	// Build 1-indexed integral image & squared integral image: (w+1) x (h+1)
+	stride := w + 1
+	intSum := make([]float64, (h+1)*stride)
+	intSq := make([]float64, (h+1)*stride)
+
+	for y := 0; y < h; y++ {
+		rowSum := 0.0
+		rowSq := 0.0
+		for x := 0; x < w; x++ {
+			v := luma[y*w+x]
+			rowSum += v
+			rowSq += v * v
+			cur := (y+1)*stride + (x + 1)
+			prev := y*stride + (x + 1)
+			intSum[cur] = intSum[prev] + rowSum
+			intSq[cur] = intSq[prev] + rowSq
+		}
+	}
+
+	out := make([]bool, w*h)
+	for y := 0; y < h; y++ {
+		y1 := maxInt(0, y-radius)
+		y2 := minInt(h-1, y+radius)
+		for x := 0; x < w; x++ {
+			x1 := maxInt(0, x-radius)
+			x2 := minInt(w-1, x+radius)
+			area := float64((x2 - x1 + 1) * (y2 - y1 + 1))
+
+			s := intSum[(y2+1)*stride+(x2+1)] - intSum[y1*stride+(x2+1)] - intSum[(y2+1)*stride+x1] + intSum[y1*stride+x1]
+			sq := intSq[(y2+1)*stride+(x2+1)] - intSq[y1*stride+(x2+1)] - intSq[(y2+1)*stride+x1] + intSq[y1*stride+x1]
+
+			mean := s / area
+			variance := (sq / area) - mean*mean
+			if variance < 0 {
+				variance = 0
+			}
+			std := math.Sqrt(variance)
+
+			// Sauvola threshold formula
+			thr := mean * (1.0 + k*(std/128.0-1.0))
+
+			val := luma[y*w+x]
+			if edgeBoost > 0 && x > 0 && x < w-1 && y > 0 && y < h-1 {
+				// Sobel gradient magnitude for crisp fine-line preservation
+				gx := -luma[(y-1)*w+(x-1)] + luma[(y-1)*w+(x+1)] -
+					2*luma[y*w+(x-1)] + 2*luma[y*w+(x+1)] -
+					luma[(y+1)*w+(x-1)] + luma[(y+1)*w+(x+1)]
+				gy := -luma[(y-1)*w+(x-1)] - 2*luma[(y-1)*w+x] - luma[(y-1)*w+(x+1)] +
+					luma[(y+1)*w+(x-1)] + 2*luma[(y+1)*w+x] + luma[(y+1)*w+(x+1)]
+				grad := math.Sqrt(gx*gx+gy*gy) * 0.25
+				val -= grad * edgeBoost
+			}
+
+			out[y*w+x] = val < thr
+		}
+	}
+	return out
+}
+
+// DotMatrixMask implements block halftone dot patterns (circle/diamond/cross/grid).
+func DotMatrixMask(luma []float64, w, h int, density int, threshold float64, pattern string) []bool {
+	blockSize := maxInt(2, minInt(32, density))
+	out := make([]bool, w*h)
+
+	type entry struct {
+		idx   int
+		p1    float64
+		p2    float64
+		desc2 bool
+	}
+
+	buildOrder := func(bw, bh int) []int {
+		cx := float64(bw-1) / 2.0
+		cy := float64(bh-1) / 2.0
+		entries := make([]entry, 0, bw*bh)
+		for y := 0; y < bh; y++ {
+			for x := 0; x < bw; x++ {
+				dx := float64(x) - cx
+				dy := float64(y) - cy
+				idx := y*bw + x
+				switch pattern {
+				case "diamond":
+					entries = append(entries, entry{idx: idx, p1: math.Abs(dx) + math.Abs(dy), p2: math.Atan2(dy, dx)})
+				case "cross":
+					adx, ady := math.Abs(dx), math.Abs(dy)
+					entries = append(entries, entry{idx: idx, p1: math.Max(adx, ady), p2: math.Abs(adx - ady), desc2: true})
+				case "grid":
+					entries = append(entries, entry{idx: idx, p1: math.Max(math.Abs(dx), math.Abs(dy)), p2: math.Atan2(dy, dx)})
+				default: // circle
+					entries = append(entries, entry{idx: idx, p1: dx*dx + dy*dy, p2: math.Atan2(dy, dx)})
+				}
+			}
+		}
+		sort.Slice(entries, func(i, j int) bool {
+			if entries[i].p1 != entries[j].p1 {
+				return entries[i].p1 < entries[j].p1
+			}
+			if entries[i].desc2 {
+				return entries[i].p2 > entries[j].p2
+			}
+			return entries[i].p2 < entries[j].p2
+		})
+		res := make([]int, len(entries))
+		for i, e := range entries {
+			res[i] = e.idx
+		}
+		return res
+	}
+
+	cache := make(map[[2]int][]int)
+	for y := 0; y < h; y += blockSize {
+		bh := minInt(blockSize, h-y)
+		for x := 0; x < w; x += blockSize {
+			bw := minInt(blockSize, w-x)
+			count := bw * bh
+			sum := 0.0
+			for oy := 0; oy < bh; oy++ {
+				for ox := 0; ox < bw; ox++ {
+					sum += luma[(y+oy)*w+(x+ox)]
+				}
+			}
+			gray := sum / float64(count)
+			if 255.0-gray >= threshold {
+				for oy := 0; oy < bh; oy++ {
+					for ox := 0; ox < bw; ox++ {
+						out[(y+oy)*w+(x+ox)] = true
+					}
+				}
+				continue
+			}
+			whitePixels := int(math.Round((gray / 255.0) * float64(count)))
+			key := [2]int{bw, bh}
+			order, ok := cache[key]
+			if !ok {
+				order = buildOrder(bw, bh)
+				cache[key] = order
+			}
+			for i, local := range order {
+				if i >= whitePixels {
+					oy := local / bw
+					ox := local % bw
+					out[(y+oy)*w+(x+ox)] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

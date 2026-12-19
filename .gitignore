@@ -1,0 +1,16 @@
+# 运行时产物（凭证 / 浏览器 profile / 截图 / 成品图 / 注入器）
+work/
+
+# 编译产物
+*.exe
+/mixue
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+
+# 系统与编辑器文件
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

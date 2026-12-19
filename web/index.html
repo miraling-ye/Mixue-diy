@@ -1,0 +1,1329 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>蜜雪杯贴 DIY</title>
+<style>
+  :root {
+    --bg: #f8f9fb;
+    --surface: #ffffff;
+    --surface-sub: #f4f5f7;
+    --border: #eaecf0;
+    --border-strong: #d5d9e2;
+    --text: #111827;
+    --text-2: #4b5563;
+    --text-3: #8a94a6;
+    --ink: #111827;
+    --ink-hover: #272f3f;
+    --ok: #047857;
+    --ok-bg: #ecfdf5;
+    --ok-bd: #a7f3d0;
+    --warn: #b45309;
+    --warn-bg: #fffbeb;
+    --warn-bd: #fde68a;
+    --err: #be123c;
+    --err-bg: #fff1f2;
+    --err-bd: #fecdd3;
+    --radius: 14px;
+    --radius-sm: 9px;
+    --shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 4px 14px rgba(16, 24, 40, 0.03);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button {
+    font-family: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  /* 顶部导航栏：纯白半透明吸顶 */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    background: rgba(255, 255, 255, 0.9);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 12px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: var(--ink);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 14px;
+    letter-spacing: -0.5px;
+  }
+  .brand h1 {
+    font-size: 16px;
+    font-weight: 650;
+    margin: 0;
+    letter-spacing: -0.01em;
+  }
+  .brand .spec {
+    font-size: 12px;
+    color: var(--text-3);
+    margin-left: 2px;
+  }
+  .status-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  /* 主体双栏工作区 */
+  main {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 24px 20px 48px;
+  }
+  .workspace {
+    display: grid;
+    gap: 24px;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+  @media (min-width: 980px) {
+    .workspace {
+      grid-template-columns: minmax(0, 1fr) 400px;
+    }
+  }
+
+  /* 卡片 */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px 20px;
+    box-shadow: var(--shadow);
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .card-title {
+    font-size: 14px;
+    font-weight: 650;
+    margin: 0;
+    color: var(--text);
+  }
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  /* 左侧画布区 */
+  .stage {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    box-shadow: var(--shadow);
+  }
+  @media (min-width: 980px) {
+    .stage {
+      position: sticky;
+      top: 76px;
+    }
+  }
+  .canvas-frame {
+    position: relative;
+    background: var(--surface-sub);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+  }
+  .canvas-frame.dragover {
+    border-color: var(--ink);
+    background: #f1f3f6;
+  }
+  .canvas-wrap {
+    position: relative;
+    width: 100%;
+    max-width: 460px;
+    aspect-ratio: 900 / 1230;
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 2px 10px rgba(16, 24, 40, 0.05);
+  }
+  .canvas-wrap canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+    touch-action: none;
+  }
+  .canvas-wrap canvas.drag { cursor: grabbing; }
+  .empty-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background: #fff;
+    color: var(--text-2);
+    cursor: pointer;
+    text-align: center;
+    padding: 24px;
+  }
+  .empty-overlay:hover { background: #fcfcfd; }
+  .empty-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    border: 1px dashed var(--border-strong);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    color: var(--text-3);
+  }
+  .empty-overlay strong { font-size: 14px; font-weight: 600; color: var(--text); }
+  .empty-overlay span { font-size: 12px; color: var(--text-3); }
+
+  .stage-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 14px;
+  }
+  .stage-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  .stage-meta b { color: var(--text); font-weight: 600; }
+
+  /* 按钮与分段器 */
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn {
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    border-radius: var(--radius-sm);
+    padding: 6px 12px;
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--surface-sub);
+    border-color: #c4cad6;
+  }
+  .btn.on {
+    background: var(--ink);
+    color: #fff;
+    border-color: var(--ink);
+  }
+  .btn.primary {
+    background: var(--ink);
+    color: #fff;
+    border-color: var(--ink);
+    padding: 9px 16px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .btn.primary:hover:not(:disabled) { background: var(--ink-hover); }
+  .btn.ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-2);
+  }
+  .btn.ghost:hover:not(:disabled) { background: var(--surface-sub); color: var(--text); }
+  .btn.danger { color: var(--err); border-color: var(--err-bd); background: var(--surface); }
+  .btn.danger:hover:not(:disabled) { background: var(--err-bg); }
+  .btn.sm { padding: 4px 10px; font-size: 12px; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .seg {
+    display: inline-flex;
+    background: var(--surface-sub);
+    padding: 3px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    gap: 2px;
+  }
+  .seg button {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    border-radius: 7px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .seg button.on {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+  }
+
+  /* 4 种转换方案卡片网格 */
+  .mode-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .mode-card {
+    text-align: left;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    border-radius: 11px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .mode-card:hover {
+    border-color: var(--border-strong);
+    background: #fcfcfd;
+  }
+  .mode-card.on {
+    border-color: var(--ink);
+    background: var(--surface);
+    box-shadow: 0 0 0 1px var(--ink);
+  }
+  .mode-card .mc-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .mode-card .mc-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .mode-card .mc-desc {
+    font-size: 11px;
+    color: var(--text-3);
+    white-space: normal;
+    line-height: 1.35;
+  }
+  .tag {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-weight: 600;
+    background: var(--surface-sub);
+    color: var(--text-2);
+    border: 1px solid var(--border);
+  }
+  .mode-card.on .tag {
+    background: var(--ink);
+    color: #fff;
+    border-color: var(--ink);
+  }
+
+  /* 滑块 */
+  .controls-pane {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  .slider { margin-top: 11px; }
+  .slider:first-child { margin-top: 0; }
+  .slider .lab {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 12px;
+    color: var(--text-2);
+    margin-bottom: 4px;
+  }
+  .slider .val {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: var(--text);
+  }
+  input[type=range] {
+    width: 100%;
+    height: 4px;
+    accent-color: var(--ink);
+    cursor: pointer;
+  }
+  .ends {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-3);
+    margin-top: 2px;
+  }
+
+  /* 状态胶囊 */
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 500;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-2);
+  }
+  .pill .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-3);
+  }
+  .pill.ok { color: var(--ok); border-color: var(--ok-bd); background: var(--ok-bg); }
+  .pill.ok .dot { background: var(--ok); }
+  .pill.warn { color: var(--warn); border-color: var(--warn-bd); background: var(--warn-bg); }
+  .pill.warn .dot { background: var(--warn); }
+  .pill.err { color: var(--err); border-color: var(--err-bd); background: var(--err-bg); }
+  .pill.err .dot { background: var(--err); }
+
+  /* 表单输入 */
+  .field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .field:first-child { margin-top: 0; }
+  .field input[type=tel], .field input[type=text] {
+    flex: 1;
+    min-width: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    padding: 7px 11px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    background: var(--surface);
+    color: var(--text);
+  }
+  .field input:focus {
+    outline: none;
+    border-color: var(--ink);
+    box-shadow: 0 0 0 3px rgba(17, 24, 39, 0.08);
+  }
+  .muted { font-size: 12px; color: var(--text-3); }
+  .hint { font-size: 12px; color: var(--text-2); margin: 10px 0 0; line-height: 1.5; }
+
+  /* 开关 */
+  .switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-size: 12.5px;
+    color: var(--text-2);
+  }
+  .switch-row label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  /* 成品校验结果条 */
+  .strict-box {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  .strict-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  /* 作品列表 */
+  .works-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .work-item {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 6px;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .work-item img {
+    width: 100%;
+    aspect-ratio: 900 / 1230;
+    object-fit: contain;
+    background: var(--surface-sub);
+    border-radius: 6px;
+    border: 1px solid var(--border);
+  }
+  .work-item .wid {
+    font-size: 10.5px;
+    color: var(--text-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 浅色日志与代码框（契合纯白极简风格） */
+  details summary {
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  details summary::-webkit-details-marker { display: none; }
+  details summary::after {
+    content: "展开";
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text-3);
+  }
+  details[open] summary::after { content: "收起"; }
+  pre.log-box {
+    background: var(--surface-sub);
+    color: var(--text-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    margin: 10px 0 0;
+    font: 11.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    max-height: 240px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  textarea.code-box {
+    width: 100%;
+    min-height: 96px;
+    background: var(--surface-sub);
+    color: var(--text-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px;
+    margin-top: 8px;
+    font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    resize: vertical;
+  }
+  footer {
+    margin-top: 36px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  footer a { color: var(--text-2); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-mark">雪</span>
+      <div>
+        <h1>蜜雪杯贴 DIY <span class="spec">Go · 900×1230 · 1-bit · 203 DPI</span></h1>
+      </div>
+    </div>
+    <div class="status-bar">
+      <span class="pill" id="pillLogin"><span class="dot"></span>未登录</span>
+      <span class="pill" id="pillWorks">作品 —</span>
+      <button class="btn sm" onclick="openH5()">官方 H5</button>
+      <button class="btn sm ghost" onclick="refresh()">刷新</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div class="workspace">
+    <!-- 左栏：实时画布预览 -->
+    <section class="stage">
+      <div class="stage-meta">
+        <span><b id="imgName">未选择原图</b> <span id="imgSize"></span></span>
+        <span id="stageInfo">900 × 1230</span>
+      </div>
+
+      <div class="canvas-frame" id="dropZone">
+        <div class="canvas-wrap">
+          <canvas id="canvas" width="900" height="1230"></canvas>
+          <label class="empty-overlay" id="emptyOverlay">
+            <span class="empty-icon">+</span>
+            <strong>点击选择、拖拽或 Ctrl+V 粘贴图片</strong>
+            <span>支持 PNG / JPG / WebP · 拖动画面可微调位置</span>
+            <input type="file" id="fileInput" accept="image/*" style="display:none" onchange="pickImage(this.files[0])">
+          </label>
+        </div>
+      </div>
+
+      <div class="stage-bar">
+        <div class="row" style="gap:6px">
+          <div class="seg">
+            <button id="fitContain" onclick="setFit('contain')">完整包含</button>
+            <button id="fitCover" onclick="setFit('cover')">裁剪填满</button>
+          </div>
+          <button class="btn sm" onclick="rotate()">旋转 <span id="rotAngle"></span></button>
+          <button class="btn sm" onclick="resetView()">居中</button>
+          <button class="btn sm" id="compareBtn"
+                  onpointerdown="setCompare(true)" onpointerup="setCompare(false)"
+                  onpointerleave="setCompare(false)" onpointercancel="setCompare(false)">按住看原图</button>
+        </div>
+        <div class="row" style="gap:6px">
+          <button class="btn sm" onclick="$('#fileInput').click()">换图</button>
+          <button class="btn sm ghost" id="removeBtn" onclick="resetImage()" style="display:none">移除</button>
+        </div>
+      </div>
+
+      <div class="slider" id="zoomWrap" style="margin-top:12px;display:none">
+        <div class="lab"><span>画面缩放</span><span class="val" id="zoomVal">100%</span></div>
+        <input type="range" id="zoom" min="0.5" max="2.5" step="0.05" value="1" oninput="onZoom()">
+      </div>
+
+      <div class="strict-box" id="outBox" style="display:none">
+        <div class="row" style="justify-content:space-between">
+          <span style="font-size:12.5px;font-weight:600">严格 1-bit 成品自检</span>
+          <span class="muted" id="outMeta"></span>
+        </div>
+        <div class="strict-pills" id="outNotes"></div>
+      </div>
+    </section>
+
+    <!-- 右栏：极简控制面板 -->
+    <div class="stack">
+      <!-- 1. 转换方案 -->
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">图片转换方案</h2>
+          <span class="muted" id="modeBadge">Atkinson 抖动</span>
+        </div>
+
+        <div class="mode-grid">
+          <button class="mode-card" id="modeAtkinson" onclick="setMode('atkinson')">
+            <div class="mc-top"><span class="mc-name">Atkinson 抖动</span><span class="tag">推荐</span></div>
+            <span class="mc-desc">高光纯净不脏底，适合插画与人像照片</span>
+          </button>
+          <button class="mode-card" id="modeSketch" onclick="setMode('sketch')">
+            <div class="mc-top"><span class="mc-name">智能线稿</span><span class="tag">新方案</span></div>
+            <span class="mc-desc">自适应局部阈值 + 边缘增强，清晰无黑块</span>
+          </button>
+          <button class="mode-card" id="modeBinary" onclick="setMode('binary')">
+            <div class="mc-top"><span class="mc-name">黑白二值</span></div>
+            <span class="mc-desc">经典全局阈值，适合纯黑白 Logo 线稿</span>
+          </button>
+          <button class="mode-card" id="modeDots" onclick="setMode('dots')">
+            <div class="mc-top"><span class="mc-name">黑白点阵</span></div>
+            <span class="mc-desc">复古印刷半调网点，支持 4 种形状</span>
+          </button>
+        </div>
+
+        <!-- Atkinson 参数 -->
+        <div class="controls-pane" id="paneAtkinson">
+          <div class="slider">
+            <div class="lab"><span>高光白点（越小背景越纯白）</span><span class="val" id="hiVal">238</span></div>
+            <input type="range" id="atkHi" min="160" max="255" step="1" value="238" oninput="onTone()">
+            <div class="ends"><span>更干净</span><span>保留浅灰</span></div>
+          </div>
+          <div class="slider">
+            <div class="lab"><span>暗部黑点（越大暗部越扎实）</span><span class="val" id="loVal">85</span></div>
+            <input type="range" id="atkLo" min="0" max="160" step="1" value="85" oninput="onTone()">
+            <div class="ends"><span>柔和</span><span>深邃</span></div>
+          </div>
+          <div class="slider">
+            <div class="lab"><span>轮廓锐化</span><span class="val" id="sharpVal">0.35</span></div>
+            <input type="range" id="atkSharp" min="0" max="1.5" step="0.05" value="0.35" oninput="onTone()">
+            <div class="ends"><span>无</span><span>锐利</span></div>
+          </div>
+          <div class="slider">
+            <div class="lab"><span>中间调亮度（Gamma）</span><span class="val" id="gammaVal">1.00</span></div>
+            <input type="range" id="atkGamma" min="0.6" max="1.6" step="0.05" value="1.00" oninput="onTone()">
+            <div class="ends"><span>偏亮</span><span>偏暗</span></div>
+          </div>
+        </div>
+
+        <!-- 智能线稿参数 -->
+        <div class="controls-pane" id="paneSketch" style="display:none">
+          <div class="slider">
+            <div class="lab"><span>局部窗口半径</span><span class="val" id="skRadVal">15</span></div>
+            <input type="range" id="skRad" min="5" max="35" step="1" value="15" oninput="onTone()">
+            <div class="ends"><span>精细纹理</span><span>大块轮廓</span></div>
+          </div>
+          <div class="slider">
+            <div class="lab"><span>线条灵敏度</span><span class="val" id="skKVal">0.22</span></div>
+            <input type="range" id="skK" min="0.05" max="0.50" step="0.01" value="0.22" oninput="onTone()">
+            <div class="ends"><span>线条更重</span><span>更干净</span></div>
+          </div>
+          <div class="slider">
+            <div class="lab"><span>Sobel 边缘增强</span><span class="val" id="skEdgeVal">0.35</span></div>
+            <input type="range" id="skEdge" min="0" max="1.0" step="0.05" value="0.35" oninput="onTone()">
+            <div class="ends"><span>平滑</span><span>强化描边</span></div>
+          </div>
+        </div>
+
+        <!-- 黑白二值 & 点阵参数 -->
+        <div class="controls-pane" id="paneBasic" style="display:none">
+          <div class="slider">
+            <div class="lab"><span>明暗分界</span><span class="val" id="thrVal">170</span></div>
+            <input type="range" id="thr" min="60" max="220" step="5" value="170" oninput="onTone()">
+            <div class="ends"><span>更白</span><span>更黑</span></div>
+          </div>
+          <div id="dotsBox" style="display:none;margin-top:12px">
+            <div class="slider">
+              <div class="lab"><span>网点大小</span><span class="val" id="denVal">6</span></div>
+              <input type="range" id="den" min="2" max="24" step="1" value="6" oninput="onTone()">
+              <div class="ends"><span>细腻</span><span>粗犷</span></div>
+            </div>
+            <div class="row" style="margin-top:10px;justify-content:space-between">
+              <span class="muted">网点形状</span>
+              <div class="seg">
+                <button data-pat="circle" onclick="setPattern('circle')">圆形</button>
+                <button data-pat="diamond" onclick="setPattern('diamond')">菱形</button>
+                <button data-pat="cross" onclick="setPattern('cross')">十字</button>
+                <button data-pat="grid" onclick="setPattern('grid')">网格</button>
+              </div>
+            </div>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn sm" onclick="autoTone()">大津法自动阈值</button>
+            <span class="muted" id="autoMsg"></span>
+          </div>
+        </div>
+
+        <div class="switch-row">
+          <label><input type="checkbox" id="invertChk" onchange="onInvert()"> 反色（黑白互换）</label>
+          <button class="btn sm ghost" onclick="resetTone()">恢复默认参数</button>
+        </div>
+      </section>
+
+      <!-- 2. 生成与上传 -->
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">导出与上传</h2>
+          <span class="muted" id="upHint">就绪</span>
+        </div>
+        <div class="row">
+          <button class="btn primary" id="upBtn" style="flex:1" onclick="run(false)">上传到蜜雪账号</button>
+          <button class="btn" id="genBtn" onclick="renderStrict()">生成自检</button>
+          <button class="btn" id="dlBtn" style="display:none" onclick="downloadOut()">下载 PNG</button>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button class="btn sm ghost" id="upProbeBtn" onclick="run(true)">测试上传（验完自动删除）</button>
+        </div>
+        <p class="hint">
+          上传后直接进入账号「我的杯贴」，点击右上角「官方 H5」即可选用。上传前自动按当前预览编码为 900×1230 1-bit 203 DPI PNG 并执行 5 层 SHA-256 校验。
+        </p>
+      </section>
+
+      <!-- 3. 账号登录 & 我的作品 -->
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">蜜雪账号</h2>
+          <span class="muted" id="accountMeta">凭证仅存内存，重启失效</span>
+        </div>
+
+        <div id="loginForm">
+          <div class="field">
+            <input type="tel" id="phone" inputmode="numeric" maxlength="11" placeholder="11 位手机号" autocomplete="tel">
+            <button class="btn" id="sendCodeBtn" onclick="sendCode()">发送验证码</button>
+          </div>
+          <div class="field">
+            <input type="tel" id="smsCode" inputmode="numeric" maxlength="6" placeholder="6 位短信验证码" autocomplete="one-time-code">
+            <button class="btn primary" id="loginBtn" onclick="doLogin()">登录</button>
+          </div>
+          <p class="muted" id="sendCodeMsg" style="margin:8px 0 0"></p>
+          <p class="muted" id="loginMsg" style="margin:4px 0 0">点「发送验证码」将弹出浏览器，请本人手动拖动滑块。</p>
+        </div>
+
+        <details id="worksDetails" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+          <summary onclick="setTimeout(loadWorks, 50)">我的账号作品</summary>
+          <div class="row" style="margin-top:8px;justify-content:space-between">
+            <span class="muted" id="worksHint">登录后可查看或删除已上传作品</span>
+            <button class="btn sm" onclick="loadWorks()">刷新列表</button>
+          </div>
+          <div class="works-grid" id="worksGrid"></div>
+        </details>
+      </section>
+
+      <!-- 4. 日志与调试 -->
+      <section class="card">
+        <details id="logDetails">
+          <summary>运行日志</summary>
+          <pre class="log-box" id="log">（尚无执行日志）</pre>
+        </details>
+        <details style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+          <summary>调试：浏览器改包注入器</summary>
+          <div class="row" style="margin-top:8px">
+            <button class="btn sm" onclick="loadInjector()">获取注入器</button>
+            <button class="btn sm" onclick="copyInjector()">复制代码</button>
+            <span class="muted" id="injMeta"></span>
+          </div>
+          <textarea class="code-box" id="inj" placeholder="点击「获取注入器」生成当前成品的 DevTools 替换脚本" spellcheck="false"></textarea>
+        </details>
+      </section>
+    </div>
+  </div>
+
+  <footer>
+    蜜雪杯贴 DIY · Go 单文件驱动 · 仅供个人学习与测试使用
+  </footer>
+</main>
+
+<script src="/mixue_editor.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const E = window.MixueEditor;
+let logTimer = null;
+
+function defaultTone(mode) {
+  return {
+    toneMode: mode || 'atkinson',
+    threshold: 170,
+    density: 6,
+    pattern: 'circle',
+    lo: 85,
+    hi: 238,
+    gamma: 1.0,
+    sharpen: 0.35,
+    sketchRad: 15,
+    sketchK: 0.22,
+    edgeBoost: 0.35,
+    invert: false
+  };
+}
+
+let state = {
+  image: null,
+  imageName: null,
+  tone: defaultTone('atkinson'),
+  view: { fit: 'contain', rotate: 0, offsetX: 0, offsetY: 0, zoom: 1 },
+  comparing: false,
+  version: 0
+};
+
+let outB64 = null, outSha = '', outDirty = true, uploading = false;
+
+function setUploadBusy(b) {
+  uploading = b;
+  $('#upBtn').disabled = b;
+  $('#upProbeBtn').disabled = b;
+}
+
+function markDirty() {
+  state.version++;
+  outDirty = true;
+  $('#dlBtn').style.display = outB64 ? 'inline-block' : 'none';
+  $('#upHint').textContent = state.image ? '预览已更新，上传时自动编码' : '请先选择原图';
+}
+
+function clearDirty() {
+  outDirty = false;
+  $('#dlBtn').style.display = 'inline-block';
+  $('#upHint').textContent = '成品已同步';
+}
+
+const MODE_LABELS = {
+  atkinson: 'Atkinson 抖动',
+  sketch: '智能线稿',
+  binary: '黑白二值',
+  dots: '黑白点阵'
+};
+
+function syncUI() {
+  const t = state.tone;
+  $('#modeBadge').textContent = MODE_LABELS[t.toneMode] || t.toneMode;
+
+  ['Atkinson', 'Sketch', 'Binary', 'Dots'].forEach(k => {
+    const id = k.toLowerCase();
+    $('#mode' + k).classList.toggle('on', t.toneMode === id);
+  });
+
+  $('#paneAtkinson').style.display = t.toneMode === 'atkinson' ? 'block' : 'none';
+  $('#paneSketch').style.display = t.toneMode === 'sketch' ? 'block' : 'none';
+  $('#paneBasic').style.display = (t.toneMode === 'binary' || t.toneMode === 'dots') ? 'block' : 'none';
+  $('#dotsBox').style.display = t.toneMode === 'dots' ? 'block' : 'none';
+
+  // Atkinson sliders
+  $('#atkHi').value = t.hi; $('#hiVal').textContent = t.hi;
+  $('#atkLo').value = t.lo; $('#loVal').textContent = t.lo;
+  $('#atkSharp').value = t.sharpen; $('#sharpVal').textContent = Number(t.sharpen).toFixed(2);
+  $('#atkGamma').value = t.gamma; $('#gammaVal').textContent = Number(t.gamma).toFixed(2);
+
+  // Sketch sliders
+  $('#skRad').value = t.sketchRad; $('#skRadVal').textContent = t.sketchRad;
+  $('#skK').value = t.sketchK; $('#skKVal').textContent = Number(t.sketchK).toFixed(2);
+  $('#skEdge').value = t.edgeBoost; $('#skEdgeVal').textContent = Number(t.edgeBoost).toFixed(2);
+
+  // Binary/Dots sliders
+  const sliderVal = t.toneMode === 'binary' ? t.threshold : 260 - t.threshold;
+  $('#thr').min = t.toneMode === 'binary' ? E.BINARY_THRESHOLD.min : 40;
+  $('#thr').value = sliderVal;
+  $('#thrVal').textContent = t.threshold;
+  $('#den').value = t.density; $('#denVal').textContent = t.density;
+  $('#invertChk').checked = !!t.invert;
+
+  document.querySelectorAll('[data-pat]').forEach(b => {
+    b.classList.toggle('on', b.dataset.pat === t.pattern);
+  });
+
+  $('#fitCover').classList.toggle('on', state.view.fit === 'cover');
+  $('#fitContain').classList.toggle('on', state.view.fit === 'contain');
+  $('#rotAngle').textContent = state.view.rotate > 0 ? state.view.rotate + '°' : '';
+  $('#zoom').value = state.view.zoom;
+  $('#zoomVal').textContent = Math.round(state.view.zoom * 100) + '%';
+
+  const hasImg = !!state.image;
+  $('#emptyOverlay').style.display = hasImg ? 'none' : 'flex';
+  $('#removeBtn').style.display = hasImg ? 'inline-block' : 'none';
+  $('#zoomWrap').style.display = hasImg ? 'block' : 'none';
+}
+
+function draw() {
+  const cv = $('#canvas'), ctx = cv.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  if (!state.image) {
+    $('#stageInfo').textContent = '900 × 1230';
+    return;
+  }
+  const data = state.comparing
+    ? E.renderOriginal(state.image, state.view)
+    : E.renderBase(state.image, state.tone, state.view);
+  ctx.putImageData(data, 0, 0);
+  const t = state.tone;
+  if (state.comparing) {
+    $('#stageInfo').textContent = '原图对比';
+  } else if (t.toneMode === 'atkinson') {
+    $('#stageInfo').textContent = `Atkinson · 白点 ${t.hi} / 黑点 ${t.lo} / 锐化 ${Number(t.sharpen).toFixed(2)}`;
+  } else if (t.toneMode === 'sketch') {
+    $('#stageInfo').textContent = `智能线稿 · 半径 ${t.sketchRad} / 灵敏 ${Number(t.sketchK).toFixed(2)}`;
+  } else if (t.toneMode === 'dots') {
+    $('#stageInfo').textContent = `点阵 ${t.density} · ${t.pattern} · 阈值 ${t.threshold}`;
+  } else {
+    $('#stageInfo').textContent = `黑白二值 · 阈值 ${t.threshold}`;
+  }
+}
+
+function applyImage(img, name) {
+  state.image = img;
+  state.imageName = name;
+  state.view = { fit: state.view.fit, rotate: 0, offsetX: 0, offsetY: 0, zoom: 1 };
+  $('#imgName').textContent = name;
+  $('#imgSize').textContent = `${img.width}×${img.height}`;
+  const t = E.autoThreshold(state.image, state.view);
+  if (t !== undefined) {
+    state.tone.threshold = E.snapBinaryThreshold(t);
+    $('#autoMsg').textContent = '大津建议 ' + state.tone.threshold;
+  }
+  syncUI();
+  draw();
+  markDirty();
+}
+
+function pickImage(file) {
+  if (!file) return;
+  E.importImage(file).then(img => applyImage(img, file.name || 'image.png'))
+    .catch(e => alert('读取图片失败：' + e.message));
+}
+
+function resetImage() {
+  state.image = null; state.imageName = null;
+  $('#imgName').textContent = '未选择原图'; $('#imgSize').textContent = '';
+  $('#fileInput').value = '';
+  $('#outBox').style.display = 'none';
+  syncUI(); draw(); markDirty();
+}
+
+function setFit(f) { state.view.fit = f; state.view.offsetX = 0; state.view.offsetY = 0; state.view.zoom = 1; syncUI(); draw(); markDirty(); }
+function rotate() { state.view.rotate = (state.view.rotate + 90) % 360; state.view.offsetX = 0; state.view.offsetY = 0; syncUI(); draw(); markDirty(); }
+function resetView() { state.view.offsetX = 0; state.view.offsetY = 0; state.view.zoom = 1; syncUI(); draw(); markDirty(); }
+function onZoom() { state.view.zoom = parseFloat($('#zoom').value); syncUI(); draw(); markDirty(); }
+function setCompare(on) { if (!state.image) return; state.comparing = on; draw(); }
+
+function setMode(m) { state.tone.toneMode = m; syncUI(); draw(); markDirty(); }
+function setPattern(p) { state.tone.pattern = p; syncUI(); draw(); markDirty(); }
+function onInvert() { state.tone.invert = $('#invertChk').checked; draw(); markDirty(); }
+function resetTone() { state.tone = defaultTone(state.tone.toneMode); syncUI(); draw(); markDirty(); }
+
+function onTone() {
+  const t = state.tone;
+  t.hi = parseInt($('#atkHi').value, 10);
+  t.lo = parseInt($('#atkLo').value, 10);
+  if (t.lo >= t.hi - 10) t.lo = Math.max(0, t.hi - 10);
+  t.sharpen = parseFloat($('#atkSharp').value);
+  t.gamma = parseFloat($('#atkGamma').value);
+
+  t.sketchRad = parseInt($('#skRad').value, 10);
+  t.sketchK = parseFloat($('#skK').value);
+  t.edgeBoost = parseFloat($('#skEdge').value);
+
+  const sliderVal = parseFloat($('#thr').value);
+  t.threshold = t.toneMode === 'binary' ? sliderVal : 260 - sliderVal;
+  t.density = parseInt($('#den').value, 10);
+
+  syncUI(); draw(); markDirty();
+}
+
+function autoTone() {
+  if (!state.image) { alert('请先选择一张原图'); return; }
+  const t = E.autoThreshold(state.image, state.view);
+  if (t === undefined) { $('#autoMsg').textContent = '画面明暗单一'; return; }
+  state.tone.threshold = E.snapBinaryThreshold(t);
+  $('#autoMsg').textContent = '大津建议 ' + state.tone.threshold;
+  syncUI(); draw(); markDirty();
+}
+
+// 拖拽上传 + 全局粘贴
+(function bindDropAndPaste() {
+  const dz = $('#dropZone');
+  ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, e => {
+    e.preventDefault(); dz.classList.add('dragover');
+  }));
+  ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, e => {
+    e.preventDefault(); dz.classList.remove('dragover');
+  }));
+  dz.addEventListener('drop', e => {
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) pickImage(f);
+  });
+  window.addEventListener('paste', e => {
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (const it of items) {
+      if (it.type && it.type.startsWith('image/')) {
+        const f = it.getAsFile();
+        if (f) pickImage(f);
+        break;
+      }
+    }
+  });
+})();
+
+// 画布拖动微调位置
+(function bindDrag() {
+  const cv = $('#canvas');
+  let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  cv.addEventListener('pointerdown', e => {
+    if (!state.image) return;
+    dragging = true; sx = e.clientX; sy = e.clientY;
+    ox = state.view.offsetX; oy = state.view.offsetY;
+    cv.classList.add('drag'); cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    const k = cv.clientWidth / cv.width;
+    const b = E.offsetBounds(state.image, state.view);
+    state.view.offsetX = clamp(ox + (e.clientX - sx) / k, -b.maxX, b.maxX);
+    state.view.offsetY = clamp(oy + (e.clientY - sy) / k, -b.maxY, b.maxY);
+    draw(); markDirty();
+  });
+  const stop = () => { if (!dragging) return; dragging = false; cv.classList.remove('drag'); };
+  cv.addEventListener('pointerup', stop); cv.addEventListener('pointercancel', stop);
+})();
+
+// 生成严格 1-bit PNG
+async function renderStrict() {
+  if (!state.image) { alert('请先选择一张原图'); return; }
+  const ver = state.version;
+  const data = E.renderBase(state.image, state.tone, state.view);
+  const off = document.createElement('canvas');
+  off.width = E.CUP_WIDTH; off.height = E.CUP_HEIGHT;
+  off.getContext('2d').putImageData(data, 0, 0);
+  const blob = E.canvasToBlob(off, 'image/png');
+  const fd = new FormData();
+  fd.append('file', blob, 'render.png');
+  fd.append('params', JSON.stringify({ tone: state.tone, view: state.view }));
+  const r = await fetch('/api/render', { method: 'POST', body: fd });
+  const j = await r.json();
+  if (!j.success) { alert(j.error); return j; }
+  outB64 = j.b64; outSha = j.sha256;
+  $('#outBox').style.display = 'block';
+  $('#outMeta').textContent = `${(j.bytes / 1024).toFixed(1)} KB · sha256 ${j.sha256.slice(0, 12)}`;
+  $('#outNotes').innerHTML = j.notes.map(n =>
+    `<span class="pill ${n.startsWith('PASS') ? 'ok' : 'err'}">${n.replace(/^(PASS|FAIL)\s+/, '')}</span>`
+  ).join('');
+  if (state.version !== ver) markDirty(); else clearDirty();
+  refresh();
+  return j;
+}
+
+function downloadOut() {
+  if (!outB64) return;
+  const a = document.createElement('a');
+  a.href = 'data:image/png;base64,' + outB64;
+  a.download = 'mixue_cup_sticker.png';
+  a.click();
+}
+
+async function refresh() {
+  try {
+    const r = await fetch('/api/status');
+    const j = await r.json();
+    const L = j.login || {};
+    const pl = $('#pillLogin');
+    if (j.token_ready) {
+      pl.className = 'pill ok';
+      pl.innerHTML = `<span class="dot"></span>已登录${L.phone ? ' ' + L.phone : ''}`;
+    } else if (L.code_sent) {
+      pl.className = 'pill warn';
+      pl.innerHTML = `<span class="dot"></span>待填短信码`;
+    } else {
+      pl.className = 'pill';
+      pl.innerHTML = `<span class="dot"></span>未登录`;
+    }
+    const w = (j.works === null || j.works === undefined) ? '—' : j.works;
+    $('#pillWorks').textContent = `作品 ${w}`;
+  } catch (e) {}
+}
+
+function openH5() { window.open('/h5', '_blank'); }
+
+// 登录
+let loginBusy = false, loginTimer = null;
+function setLoginBusy(b) {
+  loginBusy = b;
+  $('#sendCodeBtn').disabled = b;
+  $('#loginBtn').disabled = b;
+}
+
+async function sendCode() {
+  if (loginBusy) return;
+  const phone = $('#phone').value.trim();
+  if (!/^\d{11}$/.test(phone)) { alert('请填写 11 位手机号'); return; }
+  setLoginBusy(true);
+  $('#sendCodeMsg').textContent = '正在启动浏览器…';
+  $('#loginMsg').textContent = '';
+  try {
+    const r = await fetch('/api/login/send_code', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone })
+    });
+    const j = await r.json();
+    if (!j.success) { $('#sendCodeMsg').textContent = j.error || '失败'; setLoginBusy(false); return; }
+    $('#sendCodeMsg').textContent = '请在弹出的浏览器窗口中拖动滑块…';
+    watchLogin();
+  } catch (e) {
+    $('#sendCodeMsg').textContent = '请求失败：' + e.message;
+    setLoginBusy(false);
+  }
+}
+
+function watchLogin() {
+  if (loginTimer) clearInterval(loginTimer);
+  loginTimer = setInterval(async () => {
+    const j = await (await fetch('/api/status')).json();
+    const L = j.login || {};
+    if (L.busy) {
+      $('#sendCodeMsg').textContent = '等待滑块通过…';
+      return;
+    }
+    clearInterval(loginTimer); loginTimer = null;
+    setLoginBusy(false);
+    if (L.code_sent) {
+      $('#sendCodeMsg').textContent = '短信已发出（' + (L.sent_at || '') + '）';
+      $('#loginMsg').textContent = '请输入收到的 6 位短信码并点击「登录」';
+      $('#smsCode').focus();
+    } else if (L.error) {
+      $('#sendCodeMsg').textContent = '';
+      $('#loginMsg').textContent = '发码未成功：' + L.error;
+    } else {
+      $('#sendCodeMsg').textContent = '发码流程已结束';
+    }
+    pollLog();
+  }, 1200);
+}
+
+async function doLogin() {
+  if (loginBusy) return;
+  const phone = $('#phone').value.trim();
+  const code = $('#smsCode').value.trim();
+  if (!/^\d{11}$/.test(phone)) { alert('请填写 11 位手机号'); return; }
+  if (!/^\d{4,8}$/.test(code)) { alert('请填写短信验证码'); return; }
+  setLoginBusy(true);
+  $('#loginMsg').textContent = '正在登录…';
+  try {
+    const r = await fetch('/api/login/verify', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone, code })
+    });
+    const j = await r.json();
+    if (!j.success) {
+      $('#loginMsg').textContent = '登录失败：' + (j.error || '');
+      setLoginBusy(false); return;
+    }
+    $('#loginMsg').textContent = '登录成功（凭证已存入服务端内存）';
+    $('#smsCode').value = '';
+    setLoginBusy(false);
+    refresh();
+    loadWorks();
+  } catch (e) {
+    $('#loginMsg').textContent = '请求失败：' + e.message;
+    setLoginBusy(false);
+  }
+}
+
+// 作品管理
+async function loadWorks() {
+  try {
+    const r = await fetch('/api/works');
+    const j = await r.json();
+    if (!j.success) {
+      $('#worksHint').textContent = j.error || '未登录';
+      $('#worksGrid').innerHTML = '';
+      return;
+    }
+    const list = j.works || [];
+    $('#worksHint').textContent = `共 ${list.length} 个作品`;
+    $('#worksGrid').innerHTML = list.map(w => `
+      <div class="work-item">
+        <img src="${w.imageUrl}" alt="作品 ${w.id}" loading="lazy">
+        <span class="wid" title="${w.id}">${w.id}</span>
+        <button class="btn sm danger" onclick="deleteWork('${w.id}')">删除</button>
+      </div>
+    `).join('');
+  } catch (e) {
+    $('#worksHint').textContent = '加载失败';
+  }
+}
+
+async function deleteWork(id) {
+  if (!confirm(`确定删除作品 ${id} 吗？`)) return;
+  const r = await fetch('/api/works/delete', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id })
+  });
+  const j = await r.json();
+  if (!j.success) { alert(j.error || '删除失败'); return; }
+  refresh();
+  loadWorks();
+}
+
+// 注入器
+async function loadInjector() {
+  const r = await fetch('/api/injector');
+  const j = await r.json();
+  if (!j.success) { alert(j.error); return; }
+  $('#inj').value = j.code;
+  $('#injMeta').textContent = `载荷 ${(j.payload_bytes / 1024).toFixed(1)} KB`;
+}
+
+async function copyInjector() {
+  if (!$('#inj').value) await loadInjector();
+  try {
+    await navigator.clipboard.writeText($('#inj').value);
+    $('#injMeta').textContent = '已复制';
+  } catch (e) {
+    $('#inj').select(); document.execCommand('copy');
+  }
+}
+
+// 上传
+async function run(cleanup) {
+  if (!state.image) { alert('请先选择一张原图'); return; }
+  if (uploading) { $('#upHint').textContent = '已有上传任务正在执行'; return; }
+  $('#logDetails').open = true;
+  let lastErr = '';
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const ver = state.version;
+    if (outDirty || !outB64) {
+      $('#upHint').textContent = '正在按预览生成 1-bit 成品…';
+      const r = await renderStrict();
+      if (!r || !r.success) { $('#upHint').textContent = '生成失败'; return; }
+    }
+    if (state.version !== ver) continue;
+    const res = await fetch('/api/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cleanup: !!cleanup, save: true, expect_sha256: outSha })
+    });
+    const j = await res.json();
+    if (!j.success) {
+      lastErr = j.error || '上传失败';
+      if (j.stale) { outDirty = true; continue; }
+      $('#upHint').textContent = lastErr;
+      alert(lastErr);
+      return;
+    }
+    setUploadBusy(true);
+    $('#upHint').textContent = '正在上传并校验…';
+    pollLog();
+    if (logTimer) clearInterval(logTimer);
+    logTimer = setInterval(pollLog, 800);
+    return;
+  }
+  $('#upHint').textContent = lastErr || '预览变动中，请稍后重试';
+}
+
+async function pollLog() {
+  try {
+    const r = await fetch('/api/log');
+    const j = await r.json();
+    if (!j.log || !j.log.length) return;
+    $('#log').textContent = j.log.map(x => `[${x.t}] ${x.s}`).join('\n');
+    $('#log').scrollTop = $('#log').scrollHeight;
+    const tail = j.log[j.log.length - 1].s || '';
+    if (tail.includes('=== 上传结束')) {
+      setUploadBusy(false);
+      $('#upHint').textContent = tail.includes('成功') ? '上传并校验通过' : '上传结束，请查看日志';
+      refresh();
+      if ($('#worksDetails').open) loadWorks();
+      if (logTimer) { clearInterval(logTimer); logTimer = null; }
+    }
+  } catch (e) {}
+}
+
+syncUI();
+draw();
+refresh();
+pollLog();
+setInterval(refresh, 6000);
+</script>
+</body>
+</html>
