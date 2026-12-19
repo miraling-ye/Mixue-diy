@@ -34,9 +34,13 @@ type Options struct {
 	SketchRad    int     // Sauvola window radius for sketch mode (default 15)
 	SketchK      float64 // Sauvola k sensitivity (default 0.22)
 	EdgeBoost    float64 // Sobel/DoG edge darkening for sketch mode (default 0.55)
-	StrokeBold   int     // Morphological black line dilation radius in px (0..3) to prevent thermal line dropout
-	ThermalScale int     // Physical thermal dot grid scale (1, 2, or 3 -> 300x410 native thermal dots)
-	Despeckle    bool    // Remove isolated 1px black dust before bolding
+	StrokeBold    int     // Morphological black line dilation radius in px (0..3) to prevent thermal line dropout
+	ThermalScale  int     // Physical thermal dot grid scale (1, 2, or 3 -> 300x410 native thermal dots)
+	Despeckle     bool    // Remove isolated 1px black dust before bolding
+	SketchTone    bool    // Overlay halftone dot-matrix grayscale inside sketch line art
+	SketchToneCut float64 // Brightness cutoff (120..240): pixels darker than this get screentone dots
+	SketchDotSize int     // Screentone cell size in px (4..18, default 9 = 3x thermal dot)
+	SketchDotPat  string  // Screentone shape: "circle" | "diamond" | "cross" | "grid"
 }
 
 // DefaultOptions returns the recommended thermal-calibrated Atkinson preset.
@@ -82,6 +86,12 @@ var Presets = map[string]Options{
 		// Calibrated for real thermal sticker: bolds 1-2px lines by +2px (4-6px in 900x1230) so thin outlines print solid.
 		Fit: "contain", Trim: true, Mode: "sketch",
 		SketchRad: 15, SketchK: 0.20, EdgeBoost: 0.55, StrokeBold: 2, Despeckle: true,
+	},
+	"sketch_tone": {
+		// Manga screentone hybrid: bold solid line art + 9px halftone dot-matrix grayscale inside shadows/hair.
+		Fit: "contain", Trim: true, Mode: "sketch",
+		SketchRad: 15, SketchK: 0.20, EdgeBoost: 0.55, StrokeBold: 2, Despeckle: true,
+		SketchTone: true, SketchToneCut: 195, SketchDotSize: 9, SketchDotPat: "circle",
 	},
 	"fs240": {
 		Fit: "contain", Trim: true, Mode: "fs",
@@ -201,6 +211,14 @@ func ToStrictBytes(src image.Image, opts Options) ([]byte, error) {
 	}
 	if opts.StrokeBold > 0 {
 		blackMask = DilateBlackMask(blackMask, Width, Height, opts.StrokeBold)
+	}
+	if opts.Mode == "sketch" && opts.SketchTone {
+		toneMask := ScreentoneMask(luma, Width, Height, opts.SketchDotSize, opts.SketchToneCut, opts.SketchDotPat)
+		for i, t := range toneMask {
+			if t {
+				blackMask[i] = true
+			}
+		}
 	}
 
 	px := make([]uint8, Width*Height)
@@ -647,6 +665,114 @@ func DotMatrixMask(luma []float64, w, h int, density int, threshold float64, pat
 					ox := local % bw
 					out[(y+oy)*w+(x+ox)] = true
 				}
+			}
+		}
+	}
+	return out
+}
+
+// ScreentoneMask generates clean manga halftone dot-matrix grayscale for regions darker
+// than cutoff (leaving highlights/skin 100% pure white). Designed to be OR-composited
+// underneath bold line art so outlines never break and shadows show crisp halftone dots.
+func ScreentoneMask(luma []float64, w, h, dotSize int, cutoff float64, pattern string) []bool {
+	if dotSize < 4 {
+		dotSize = 9
+	} else if dotSize > 24 {
+		dotSize = 24
+	}
+	if cutoff <= 40 || cutoff > 250 {
+		cutoff = 195
+	}
+	if pattern == "" {
+		pattern = "circle"
+	}
+
+	out := make([]bool, w*h)
+
+	type entry struct {
+		idx   int
+		p1    float64
+		p2    float64
+		desc2 bool
+	}
+	buildOrder := func(bw, bh int) []int {
+		cx := float64(bw-1) / 2.0
+		cy := float64(bh-1) / 2.0
+		entries := make([]entry, 0, bw*bh)
+		for y := 0; y < bh; y++ {
+			for x := 0; x < bw; x++ {
+				dx := float64(x) - cx
+				dy := float64(y) - cy
+				idx := y*bw + x
+				switch pattern {
+				case "diamond":
+					entries = append(entries, entry{idx: idx, p1: math.Abs(dx) + math.Abs(dy), p2: math.Atan2(dy, dx)})
+				case "cross":
+					adx, ady := math.Abs(dx), math.Abs(dy)
+					entries = append(entries, entry{idx: idx, p1: math.Max(adx, ady), p2: math.Abs(adx - ady), desc2: true})
+				case "grid":
+					entries = append(entries, entry{idx: idx, p1: math.Max(math.Abs(dx), math.Abs(dy)), p2: math.Atan2(dy, dx)})
+				default: // circle
+					entries = append(entries, entry{idx: idx, p1: dx*dx + dy*dy, p2: math.Atan2(dy, dx)})
+				}
+			}
+		}
+		sort.Slice(entries, func(i, j int) bool {
+			if entries[i].p1 != entries[j].p1 {
+				return entries[i].p1 < entries[j].p1
+			}
+			if entries[i].desc2 {
+				return entries[i].p2 > entries[j].p2
+			}
+			return entries[i].p2 < entries[j].p2
+		})
+		res := make([]int, len(entries))
+		for i, e := range entries {
+			res[i] = e.idx
+		}
+		return res
+	}
+
+	cache := make(map[[2]int][]int)
+	for y := 0; y < h; y += dotSize {
+		bh := minInt(dotSize, h-y)
+		for x := 0; x < w; x += dotSize {
+			bw := minInt(dotSize, w-x)
+			count := bw * bh
+			sum := 0.0
+			for oy := 0; oy < bh; oy++ {
+				row := (y + oy) * w
+				for ox := 0; ox < bw; ox++ {
+					sum += luma[row+x+ox]
+				}
+			}
+			gray := sum / float64(count)
+			if gray >= cutoff {
+				continue // pure white highlight/skin
+			}
+			// Map darkness in [0, cutoff] -> black dot fill ratio (capped slightly for midtones so thermal dots don't smear)
+			darkness := (cutoff - gray) / cutoff
+			if gray < 35 {
+				darkness = 1.0 // truly dark areas stay solid black
+			} else {
+				darkness *= 0.80 // airy screentone so white gaps survive thermal dot gain
+			}
+			blackPixels := int(math.Round(darkness * float64(count)))
+			if blackPixels <= 0 {
+				continue
+			}
+			key := [2]int{bw, bh}
+			order, ok := cache[key]
+			if !ok {
+				order = buildOrder(bw, bh)
+				cache[key] = order
+			}
+			// Fill from center outward (order[0] is center) for crisp black dots on white paper
+			for i := 0; i < blackPixels && i < count; i++ {
+				local := order[i]
+				oy := local / bw
+				ox := local % bw
+				out[(y+oy)*w+(x+ox)] = true
 			}
 		}
 	}

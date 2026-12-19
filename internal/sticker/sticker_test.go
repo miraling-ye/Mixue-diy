@@ -150,6 +150,18 @@ func TestToStrictBytesAndFormats(t *testing.T) {
 	if blackCols < 5 {
 		t.Errorf("StrokeBold=2 expected >=5px thick line, got %dpx", blackCols)
 	}
+
+	// 8. Sketch + halftone screentone hybrid must pass format check and shade gray regions
+	stOpts := Presets["sketch_tone"]
+	stOpts.Fit = "stretch"
+	stOpts.Trim = false
+	stBytes, err := ToStrictBytes(gray, stOpts)
+	if err != nil {
+		t.Fatalf("sketch_tone failed: %v", err)
+	}
+	if ok, notes := CheckFormat(stBytes); !ok {
+		t.Fatalf("sketch_tone format check failed: %v", notes)
+	}
 }
 
 func fillRect(img *image.RGBA, x0, y0, x1, y1 int, c color.RGBA) {

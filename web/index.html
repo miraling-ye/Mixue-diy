@@ -724,6 +724,34 @@
             <input type="range" id="skEdge" min="0" max="1.2" step="0.05" value="0.55" oninput="onTone()">
             <div class="ends"><span>平滑</span><span>强化描边</span></div>
           </div>
+
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;cursor:pointer;user-select:none">
+              <input type="checkbox" id="skToneChk" onchange="onTone()">
+              线稿内叠加点阵灰度（漫画网点风）
+            </label>
+            <div id="skToneBox" style="display:none;margin-top:10px">
+              <div class="slider">
+                <div class="lab"><span>灰阶网点范围（越小肤色越纯白）</span><span class="val" id="skCutVal">195</span></div>
+                <input type="range" id="skCut" min="120" max="240" step="5" value="195" oninput="onTone()">
+                <div class="ends"><span>仅深阴影</span><span>更多浅灰网点</span></div>
+              </div>
+              <div class="slider">
+                <div class="lab"><span>网点大小（热敏推荐 9px）</span><span class="val" id="skDotVal">9 px</span></div>
+                <input type="range" id="skDot" min="4" max="18" step="1" value="9" oninput="onTone()">
+                <div class="ends"><span>细腻</span><span>粗网点防糊</span></div>
+              </div>
+              <div class="row" style="margin-top:10px;justify-content:space-between">
+                <span class="muted">网点形状</span>
+                <div class="seg">
+                  <button data-skpat="circle" onclick="setSketchDotPat('circle')">圆形</button>
+                  <button data-skpat="diamond" onclick="setSketchDotPat('diamond')">菱形</button>
+                  <button data-skpat="cross" onclick="setSketchDotPat('cross')">十字</button>
+                  <button data-skpat="grid" onclick="setSketchDotPat('grid')">网格</button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- 黑白二值 & 点阵参数 -->
@@ -862,6 +890,10 @@ function defaultTone(mode) {
     sketchK: 0.20,
     edgeBoost: 0.55,
     sketchBold: 2,
+    sketchTone: false,
+    sketchToneCut: 195,
+    sketchDotSize: 9,
+    sketchDotPat: 'circle',
     invert: false
   };
 }
@@ -933,6 +965,13 @@ function syncUI() {
   $('#skRad').value = t.sketchRad; $('#skRadVal').textContent = t.sketchRad;
   $('#skK').value = t.sketchK; $('#skKVal').textContent = Number(t.sketchK).toFixed(2);
   $('#skEdge').value = t.edgeBoost; $('#skEdgeVal').textContent = Number(t.edgeBoost).toFixed(2);
+  $('#skToneChk').checked = !!t.sketchTone;
+  $('#skToneBox').style.display = t.sketchTone ? 'block' : 'none';
+  $('#skCut').value = t.sketchToneCut; $('#skCutVal').textContent = t.sketchToneCut;
+  $('#skDot').value = t.sketchDotSize; $('#skDotVal').textContent = t.sketchDotSize + ' px';
+  document.querySelectorAll('[data-skpat]').forEach(b => {
+    b.classList.toggle('on', b.dataset.skpat === t.sketchDotPat);
+  });
 
   // Binary/Dots sliders
   const sliderVal = t.toneMode === 'binary' ? t.threshold : 260 - t.threshold;
@@ -977,7 +1016,9 @@ function draw() {
   } else if (t.toneMode === 'atkinson') {
     $('#stageInfo').textContent = `Atkinson ${t.thermalScale}×点距 · 加粗 ${t.atkBold}px · 白点 ${t.hi}`;
   } else if (t.toneMode === 'sketch') {
-    $('#stageInfo').textContent = `智能线稿 · 加粗 ${t.sketchBold}px · 灵敏 ${Number(t.sketchK).toFixed(2)}`;
+    $('#stageInfo').textContent = t.sketchTone
+      ? `智能线稿+网点 · 加粗 ${t.sketchBold}px · 网点 ${t.sketchDotSize}px`
+      : `智能线稿 · 加粗 ${t.sketchBold}px · 灵敏 ${Number(t.sketchK).toFixed(2)}`;
   } else if (t.toneMode === 'dots') {
     $('#stageInfo').textContent = `点阵 ${t.density} · ${t.pattern} · 阈值 ${t.threshold}`;
   } else {
@@ -1023,6 +1064,7 @@ function setCompare(on) { if (!state.image) return; state.comparing = on; draw()
 
 function setMode(m) { state.tone.toneMode = m; syncUI(); draw(); markDirty(); }
 function setPattern(p) { state.tone.pattern = p; syncUI(); draw(); markDirty(); }
+function setSketchDotPat(p) { state.tone.sketchDotPat = p; syncUI(); draw(); markDirty(); }
 function setThermalScale(s) { state.tone.thermalScale = s; syncUI(); draw(); markDirty(); }
 function onInvert() { state.tone.invert = $('#invertChk').checked; draw(); markDirty(); }
 function resetTone() { state.tone = defaultTone(state.tone.toneMode); syncUI(); draw(); markDirty(); }
@@ -1040,6 +1082,9 @@ function onTone() {
   t.sketchRad = parseInt($('#skRad').value, 10);
   t.sketchK = parseFloat($('#skK').value);
   t.edgeBoost = parseFloat($('#skEdge').value);
+  t.sketchTone = $('#skToneChk').checked;
+  t.sketchToneCut = parseInt($('#skCut').value, 10);
+  t.sketchDotSize = parseInt($('#skDot').value, 10);
 
   const sliderVal = parseFloat($('#thr').value);
   t.threshold = t.toneMode === 'binary' ? sliderVal : 260 - sliderVal;

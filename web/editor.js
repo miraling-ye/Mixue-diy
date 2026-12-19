@@ -308,8 +308,40 @@
     writeBinaryMask(img, mask, invert);
   }
 
-  /* ---------- 4. 智能线稿（方案二：Sauvola 积分图自适应局部阈值 + Sobel 边缘增强 + 线条加粗） ---------- */
-  function applySketch(img, radius, k, edgeBoost, strokeBold, invert) {
+  /* ---------- 4. 智能线稿（Sauvola 自适应局部阈值 + Sobel 边缘增强 + 线条加粗 + 可选漫画点阵灰度） ---------- */
+  function overlayScreentone(mask, luma, w, h, dotSize, cutoff, pattern) {
+    var bs = Math.max(4, Math.min(24, Math.round(dotSize || 9)));
+    var cut = (cutoff > 40 && cutoff <= 250) ? cutoff : 195;
+    var pat = pattern || "circle";
+    for (var y = 0; y < h; y += bs) {
+      var bh = Math.min(bs, h - y);
+      for (var x = 0; x < w; x += bs) {
+        var bw = Math.min(bs, w - x);
+        var count = bw * bh;
+        var sum = 0;
+        for (var oy = 0; oy < bh; oy++) {
+          var row = (y + oy) * w;
+          for (var ox = 0; ox < bw; ox++) sum += luma[row + x + ox];
+        }
+        var gray = sum / count;
+        if (gray >= cut) continue;
+        var darkness = (cut - gray) / cut;
+        if (gray < 35) darkness = 1.0;
+        else darkness *= 0.80;
+        var blackPixels = Math.round(darkness * count);
+        if (blackPixels <= 0) continue;
+        var order = dotPatternOrder(bw, bh, pat);
+        for (var i = 0; i < blackPixels && i < count; i++) {
+          var local = order[i];
+          var py = y + Math.floor(local / bw);
+          var px = x + (local % bw);
+          mask[py * w + px] = 1;
+        }
+      }
+    }
+  }
+
+  function applySketch(img, radius, k, edgeBoost, strokeBold, sketchTone, toneCutoff, dotSize, dotPat, invert) {
     var w = img.width, h = img.height;
     var r = Math.max(3, Math.min(40, Math.round(radius || 15)));
     var kv = (k > 0) ? k : 0.20;
@@ -369,6 +401,7 @@
     }
     mask = despeckleMask(mask, w, h);
     if (strokeBold > 0) mask = dilateBlackMask(mask, w, h, strokeBold);
+    if (sketchTone) overlayScreentone(mask, luma, w, h, dotSize, toneCutoff, dotPat);
     writeBinaryMask(img, mask, invert);
   }
 
@@ -472,7 +505,8 @@
     } else if (tone.toneMode === "atkinson") {
       applyAtkinson(out, tone.lo, tone.hi, tone.gamma, tone.sharpen, tone.thermalScale, tone.atkBold, inv);
     } else if (tone.toneMode === "sketch") {
-      applySketch(out, tone.sketchRad, tone.sketchK, tone.edgeBoost, tone.sketchBold, inv);
+      applySketch(out, tone.sketchRad, tone.sketchK, tone.edgeBoost, tone.sketchBold,
+        tone.sketchTone, tone.sketchToneCut, tone.sketchDotSize, tone.sketchDotPat, inv);
     } else {
       applyBinaryThreshold(out, tone.threshold, tone.binBold, inv);
     }
