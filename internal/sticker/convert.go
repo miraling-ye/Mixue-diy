@@ -31,29 +31,34 @@ type Options struct {
 	Strength    float64 // error diffusion strength (default 1.0)
 	Sharpen     float64 // unsharp mask amount before dithering (0..2.0)
 	Invert      bool    // invert output
-	SketchRad   int     // Sauvola window radius for sketch mode (default 15)
-	SketchK     float64 // Sauvola k sensitivity (default 0.22)
-	EdgeBoost   float64 // Sobel/DoG edge darkening for sketch mode (default 0.35)
+	SketchRad    int     // Sauvola window radius for sketch mode (default 15)
+	SketchK      float64 // Sauvola k sensitivity (default 0.22)
+	EdgeBoost    float64 // Sobel/DoG edge darkening for sketch mode (default 0.55)
+	StrokeBold   int     // Morphological black line dilation radius in px (0..3) to prevent thermal line dropout
+	ThermalScale int     // Physical thermal dot grid scale (1, 2, or 3 -> 300x410 native thermal dots)
+	Despeckle    bool    // Remove isolated 1px black dust before bolding
 }
 
-// DefaultOptions returns the recommended Atkinson preset.
+// DefaultOptions returns the recommended thermal-calibrated Atkinson preset.
 func DefaultOptions() Options {
 	return Options{
-		Fit:       "contain",
-		Trim:      true,
-		Mode:      "atkinson",
-		Threshold: 128,
-		Density:   6,
-		Pattern:   "circle",
-		Level:     "stretch",
-		Lo:        100,
-		Hi:        240,
-		Gamma:     1.0,
-		Strength:  1.0,
-		Sharpen:   0.35,
-		SketchRad: 15,
-		SketchK:   0.22,
-		EdgeBoost: 0.35,
+		Fit:          "contain",
+		Trim:         true,
+		Mode:         "atkinson",
+		Threshold:    128,
+		Density:      6,
+		Pattern:      "circle",
+		Level:        "stretch",
+		Lo:           65,
+		Hi:           235,
+		Gamma:        0.85,
+		Strength:     1.0,
+		Sharpen:      0.60,
+		SketchRad:    15,
+		SketchK:      0.20,
+		EdgeBoost:    0.55,
+		StrokeBold:   0,
+		ThermalScale: 3,
 	}
 }
 
@@ -61,35 +66,38 @@ func DefaultOptions() Options {
 var Presets = map[string]Options{
 	"atkinson240": {
 		Fit: "contain", Trim: true, Mode: "atkinson",
-		Level: "stretch", Lo: 100, Hi: 240, Gamma: 1.0, Strength: 1.0, Sharpen: 0,
+		Level: "stretch", Lo: 100, Hi: 240, Gamma: 1.0, Strength: 1.0, Sharpen: 0, ThermalScale: 1,
 	},
 	"atkinson_hd": {
+		// Calibrated for real 203 DPI thermal sticker (~300x410 physical dots):
+		// 3x native dot grid prevents dot-gain black blobs; min-biased downscale keeps thin lines crisp.
 		Fit: "contain", Trim: true, Mode: "atkinson",
-		Level: "stretch", Lo: 85, Hi: 235, Gamma: 1.05, Strength: 1.0, Sharpen: 0.45,
+		Level: "stretch", Lo: 65, Hi: 235, Gamma: 0.85, Strength: 1.0, Sharpen: 0.60, ThermalScale: 3,
 	},
 	"atkinson_raw": {
 		Fit: "contain", Trim: true, Mode: "atkinson",
-		Level: "raw", Strength: 1.0,
+		Level: "raw", Strength: 1.0, ThermalScale: 1,
 	},
 	"sketch": {
+		// Calibrated for real thermal sticker: bolds 1-2px lines by +2px (4-6px in 900x1230) so thin outlines print solid.
 		Fit: "contain", Trim: true, Mode: "sketch",
-		SketchRad: 15, SketchK: 0.22, EdgeBoost: 0.35,
+		SketchRad: 15, SketchK: 0.20, EdgeBoost: 0.55, StrokeBold: 2, Despeckle: true,
 	},
 	"fs240": {
 		Fit: "contain", Trim: true, Mode: "fs",
-		Level: "stretch", Lo: 100, Hi: 240, Gamma: 1.0, Strength: 1.0,
+		Level: "stretch", Lo: 100, Hi: 240, Gamma: 1.0, Strength: 1.0, ThermalScale: 1,
 	},
 	"bayer8": {
 		Fit: "contain", Trim: true, Mode: "bayer8",
-		Level: "raw",
+		Level: "raw", ThermalScale: 1,
 	},
 	"threshold": {
 		Fit: "contain", Trim: true, Mode: "binary",
-		Threshold: 128,
+		Threshold: 128, StrokeBold: 1,
 	},
 	"threshold150": {
 		Fit: "contain", Trim: true, Mode: "binary",
-		Threshold: 150,
+		Threshold: 150, StrokeBold: 1,
 	},
 }
 
@@ -145,8 +153,11 @@ func ToStrictBytes(src image.Image, opts Options) ([]byte, error) {
 	canvas := Place(flat, opts.Fit, Width, Height)
 	luma := LumaArray(canvas)
 
-	if opts.Sharpen > 0 && (opts.Mode == "atkinson" || opts.Mode == "fs" || opts.Mode == "sierra3" || opts.Mode == "burkes") {
-		luma = UnsharpMask(luma, Width, Height, opts.Sharpen)
+	tScale := opts.ThermalScale
+	if tScale < 1 {
+		tScale = 1
+	} else if tScale > 3 {
+		tScale = 3
 	}
 
 	var blackMask []bool
@@ -165,10 +176,31 @@ func ToStrictBytes(src image.Image, opts Options) ([]byte, error) {
 		l := applyLevels(luma, opts.Level, opts.Lo, opts.Hi, opts.Gamma)
 		blackMask = Bayer8Mask(l, Width, Height)
 	case "atkinson", "fs", "sierra3", "burkes":
-		l := applyLevels(luma, opts.Level, opts.Lo, opts.Hi, opts.Gamma)
-		blackMask = DiffuseMask(l, Width, Height, opts.Mode, opts.Strength, true)
+		if tScale > 1 {
+			sw, sh := Width/tScale, Height/tScale
+			small := DownscaleLumaMinBiased(luma, Width, Height, tScale)
+			if opts.Sharpen > 0 {
+				small = UnsharpMask(small, sw, sh, opts.Sharpen)
+			}
+			l := applyLevels(small, opts.Level, opts.Lo, opts.Hi, opts.Gamma)
+			smallMask := DiffuseMask(l, sw, sh, opts.Mode, opts.Strength, true)
+			blackMask = UpscaleMaskNearest(smallMask, sw, sh, Width, Height, tScale)
+		} else {
+			if opts.Sharpen > 0 {
+				luma = UnsharpMask(luma, Width, Height, opts.Sharpen)
+			}
+			l := applyLevels(luma, opts.Level, opts.Lo, opts.Hi, opts.Gamma)
+			blackMask = DiffuseMask(l, Width, Height, opts.Mode, opts.Strength, true)
+		}
 	default:
 		return nil, fmt.Errorf("未知转换模式: %s", opts.Mode)
+	}
+
+	if opts.Despeckle {
+		blackMask = DespeckleMask(blackMask, Width, Height)
+	}
+	if opts.StrokeBold > 0 {
+		blackMask = DilateBlackMask(blackMask, Width, Height, opts.StrokeBold)
 	}
 
 	px := make([]uint8, Width*Height)
@@ -633,4 +665,122 @@ func minInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// DownscaleLumaMinBiased downscales luma by integer factor scale (e.g., 3 -> 300x410
+// physical thermal dot grid) using 0.55*mean + 0.45*min so thin dark lines stay dark
+// instead of washing out, while smooth tones retain accurate brightness.
+func DownscaleLumaMinBiased(luma []float64, w, h, scale int) []float64 {
+	sw, sh := w/scale, h/scale
+	out := make([]float64, sw*sh)
+	for sy := 0; sy < sh; sy++ {
+		y0 := sy * scale
+		for sx := 0; sx < sw; sx++ {
+			x0 := sx * scale
+			sum := 0.0
+			minV := 255.0
+			count := 0
+			for dy := 0; dy < scale; dy++ {
+				row := (y0 + dy) * w
+				for dx := 0; dx < scale; dx++ {
+					v := luma[row+x0+dx]
+					sum += v
+					if v < minV {
+						minV = v
+					}
+					count++
+				}
+			}
+			mean := sum / float64(count)
+			out[sy*sw+sx] = 0.55*mean + 0.45*minV
+		}
+	}
+	return out
+}
+
+// UpscaleMaskNearest expands a native thermal-dot mask back to 900x1230 via nearest neighbor.
+func UpscaleMaskNearest(small []bool, sw, sh, w, h, scale int) []bool {
+	out := make([]bool, w*h)
+	for y := 0; y < h; y++ {
+		sy := y / scale
+		if sy >= sh {
+			sy = sh - 1
+		}
+		for x := 0; x < w; x++ {
+			sx := x / scale
+			if sx >= sw {
+				sx = sw - 1
+			}
+			out[y*w+x] = small[sy*sw+sx]
+		}
+	}
+	return out
+}
+
+// DespeckleMask removes isolated 1px black speckles (0 or 1 black 8-neighbors)
+// so morphological line bolding won't enlarge stray noise dust.
+func DespeckleMask(mask []bool, w, h int) []bool {
+	out := make([]bool, len(mask))
+	copy(out, mask)
+	for y := 1; y < h-1; y++ {
+		for x := 1; x < w-1; x++ {
+			idx := y*w + x
+			if !mask[idx] {
+				continue
+			}
+			nb := 0
+			for dy := -1; dy <= 1; dy++ {
+				row := (y + dy) * w
+				for dx := -1; dx <= 1; dx++ {
+					if dx == 0 && dy == 0 {
+						continue
+					}
+					if mask[row+x+dx] {
+						nb++
+					}
+				}
+			}
+			if nb <= 1 {
+				out[idx] = false
+			}
+		}
+	}
+	return out
+}
+
+// DilateBlackMask thickens black strokes by a circular radius (1..3 px) so thin
+// 1-2px lines survive ~3x thermal printer downscaling without breaking or vanishing.
+func DilateBlackMask(mask []bool, w, h, radius int) []bool {
+	if radius <= 0 {
+		return mask
+	}
+	if radius > 3 {
+		radius = 3
+	}
+	type off struct{ dx, dy int }
+	var offsets []off
+	r2 := radius*radius + 1 // circular disk
+	for dy := -radius; dy <= radius; dy++ {
+		for dx := -radius; dx <= radius; dx++ {
+			if dx*dx+dy*dy <= r2 {
+				offsets = append(offsets, off{dx, dy})
+			}
+		}
+	}
+	out := make([]bool, len(mask))
+	for y := 0; y < h; y++ {
+		row := y * w
+		for x := 0; x < w; x++ {
+			if !mask[row+x] {
+				continue
+			}
+			for _, o := range offsets {
+				nx, ny := x+o.dx, y+o.dy
+				if nx >= 0 && nx < w && ny >= 0 && ny < h {
+					out[ny*w+nx] = true
+				}
+			}
+		}
+	}
+	return out
 }

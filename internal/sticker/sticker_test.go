@@ -128,6 +128,28 @@ func TestToStrictBytesAndFormats(t *testing.T) {
 	if ok, _ := CheckFormat(withTRNS.Bytes()); ok {
 		t.Errorf("CheckFormat should reject tRNS chunk")
 	}
+
+	// 7. Thermal line-bolding test: a 1px black line becomes >= 5px thick when StrokeBold=2
+	thin := image.NewRGBA(image.Rect(0, 0, Width, Height))
+	fillRect(thin, 0, 0, Width, Height, color.RGBA{255, 255, 255, 255})
+	fillRect(thin, 450, 200, 451, 800, color.RGBA{0, 0, 0, 255})
+	boldBytes, err := ToStrictBytes(thin, Options{Fit: "stretch", Trim: false, Mode: "binary", Threshold: 128, StrokeBold: 2})
+	if err != nil {
+		t.Fatalf("StrokeBold failed: %v", err)
+	}
+	if ok, notes := CheckFormat(boldBytes); !ok {
+		t.Fatalf("StrokeBold format check failed: %v", notes)
+	}
+	boldImg, _ := png.Decode(bytes.NewReader(boldBytes))
+	blackCols := 0
+	for x := 445; x <= 455; x++ {
+		if r, _, _, _ := boldImg.At(x, 500).RGBA(); r == 0 {
+			blackCols++
+		}
+	}
+	if blackCols < 5 {
+		t.Errorf("StrokeBold=2 expected >=5px thick line, got %dpx", blackCols)
+	}
 }
 
 func fillRect(img *image.RGBA, x0, y0, x1, y1 int, c color.RGBA) {

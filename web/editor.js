@@ -47,17 +47,105 @@
     }
   }
 
-  /* ---------- 1. 黑白二值 ---------- */
-  function applyBinaryThreshold(img, threshold, invert) {
-    var limit = clampByte(Math.round(threshold));
-    var data = img.data;
-    for (var i = 0; i < data.length; i += 4) {
-      var blk = luminanceAt(data, i) < limit;
-      if (invert) blk = !blk;
-      var v = blk ? 0 : 255;
-      data[i] = data[i + 1] = data[i + 2] = v;
-      data[i + 3] = 255;
+  /* ---------- 热敏打印物理优化辅助函数 ---------- */
+
+  // 整数倍缩放到物理热敏点阵（如 3x -> 300x410），采用 0.55*均值 + 0.45*最小值，
+  // 既保留平滑灰阶，又防止细黑线条被均值冲淡消失。
+  function downscaleLumaMinBiased(luma, w, h, scale) {
+    var sw = Math.floor(w / scale), sh = Math.floor(h / scale);
+    var out = new Float32Array(sw * sh);
+    for (var sy = 0; sy < sh; sy++) {
+      var y0 = sy * scale;
+      for (var sx = 0; sx < sw; sx++) {
+        var x0 = sx * scale;
+        var sum = 0, minV = 255, cnt = 0;
+        for (var dy = 0; dy < scale; dy++) {
+          var row = (y0 + dy) * w;
+          for (var dx = 0; dx < scale; dx++) {
+            var v = luma[row + x0 + dx];
+            sum += v;
+            if (v < minV) minV = v;
+            cnt++;
+          }
+        }
+        out[sy * sw + sx] = 0.55 * (sum / cnt) + 0.45 * minV;
+      }
     }
+    return { luma: out, w: sw, h: sh };
+  }
+
+  function upscaleMaskNearest(small, sw, sh, w, h, scale) {
+    var out = new Uint8Array(w * h);
+    for (var y = 0; y < h; y++) {
+      var sy = Math.floor(y / scale);
+      if (sy >= sh) sy = sh - 1;
+      var yw = y * w, syw = sy * sw;
+      for (var x = 0; x < w; x++) {
+        var sx = Math.floor(x / scale);
+        if (sx >= sw) sx = sw - 1;
+        out[yw + x] = small[syw + sx];
+      }
+    }
+    return out;
+  }
+
+  // 清除孤立的 1px 黑色噪点，避免加粗后把灰尘放大成黑斑
+  function despeckleMask(mask, w, h) {
+    var out = new Uint8Array(mask);
+    for (var y = 1; y < h - 1; y++) {
+      var yw = y * w;
+      for (var x = 1; x < w - 1; x++) {
+        var idx = yw + x;
+        if (!mask[idx]) continue;
+        var nb = mask[idx - w - 1] + mask[idx - w] + mask[idx - w + 1] +
+                 mask[idx - 1] + mask[idx + 1] +
+                 mask[idx + w - 1] + mask[idx + w] + mask[idx + w + 1];
+        if (nb <= 1) out[idx] = 0;
+      }
+    }
+    return out;
+  }
+
+  // 圆形形态学膨胀（加粗黑线 1~3px），防止 1~2px 细线在热敏缩印后断线或消失
+  function dilateBlackMask(mask, w, h, radius) {
+    var r = Math.round(radius || 0);
+    if (r <= 0) return mask;
+    if (r > 3) r = 3;
+    var offsets = [];
+    var r2 = r * r + 1;
+    for (var dy = -r; dy <= r; dy++) {
+      for (var dx = -r; dx <= r; dx++) {
+        if (dx * dx + dy * dy <= r2) offsets.push([dx, dy]);
+      }
+    }
+    var out = new Uint8Array(w * h);
+    var nOff = offsets.length;
+    for (var y = 0; y < h; y++) {
+      var yw = y * w;
+      for (var x = 0; x < w; x++) {
+        if (!mask[yw + x]) continue;
+        for (var k = 0; k < nOff; k++) {
+          var nx = x + offsets[k][0], ny = y + offsets[k][1];
+          if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+            out[ny * w + nx] = 1;
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /* ---------- 1. 黑白二值 ---------- */
+  function applyBinaryThreshold(img, threshold, strokeBold, invert) {
+    var limit = clampByte(Math.round(threshold));
+    var w = img.width, h = img.height;
+    var luma = extractLuma(img);
+    var mask = new Uint8Array(w * h);
+    for (var i = 0; i < luma.length; i++) {
+      mask[i] = luma[i] < limit ? 1 : 0;
+    }
+    if (strokeBold > 0) mask = dilateBlackMask(mask, w, h, strokeBold);
+    writeBinaryMask(img, mask, invert);
   }
 
   /* ---------- 2. 黑白点阵 ---------- */
@@ -160,9 +248,16 @@
     return out;
   }
 
-  function applyAtkinson(img, lo, hi, gamma, sharpen, invert) {
-    var w = img.width, h = img.height;
+  function applyAtkinson(img, lo, hi, gamma, sharpen, thermalScale, strokeBold, invert) {
+    var origW = img.width, origH = img.height;
+    var scale = Math.max(1, Math.min(3, Math.round(thermalScale || 1)));
     var luma = extractLuma(img);
+    var w = origW, h = origH;
+
+    if (scale > 1) {
+      var ds = downscaleLumaMinBiased(luma, origW, origH, scale);
+      luma = ds.luma; w = ds.w; h = ds.h;
+    }
     if (sharpen > 0) luma = unsharpMask(luma, w, h, sharpen);
 
     var span = Math.max(10, hi - lo);
@@ -187,7 +282,7 @@
         var old = luma[idx];
         var nw = old >= 128.0 ? 255.0 : 0.0;
         mask[idx] = nw === 0.0 ? 1 : 0;
-        var err = (old - nw) * 0.125; // Atkinson diffuses 6/8 (each of 6 neighbors gets 1/8)
+        var err = (old - nw) * 0.125;
         if (err === 0) continue;
         var dir = rev ? -1 : 1;
         var x1 = x + dir, x2 = x + 2 * dir, xm1 = x - dir;
@@ -204,15 +299,21 @@
         }
       }
     }
+    if (scale > 1) {
+      mask = upscaleMaskNearest(mask, w, h, origW, origH, scale);
+    }
+    if (strokeBold > 0) {
+      mask = dilateBlackMask(mask, origW, origH, strokeBold);
+    }
     writeBinaryMask(img, mask, invert);
   }
 
-  /* ---------- 4. 智能线稿（方案二：Sauvola 积分图自适应局部阈值 + Sobel 边缘增强） ---------- */
-  function applySketch(img, radius, k, edgeBoost, invert) {
+  /* ---------- 4. 智能线稿（方案二：Sauvola 积分图自适应局部阈值 + Sobel 边缘增强 + 线条加粗） ---------- */
+  function applySketch(img, radius, k, edgeBoost, strokeBold, invert) {
     var w = img.width, h = img.height;
     var r = Math.max(3, Math.min(40, Math.round(radius || 15)));
-    var kv = (k > 0) ? k : 0.22;
-    var eb = (edgeBoost >= 0) ? edgeBoost : 0.35;
+    var kv = (k > 0) ? k : 0.20;
+    var eb = (edgeBoost >= 0) ? edgeBoost : 0.55;
 
     var luma = extractLuma(img);
     var stride = w + 1;
@@ -266,6 +367,8 @@
         mask[yw2 + x2] = val < thr ? 1 : 0;
       }
     }
+    mask = despeckleMask(mask, w, h);
+    if (strokeBold > 0) mask = dilateBlackMask(mask, w, h, strokeBold);
     writeBinaryMask(img, mask, invert);
   }
 
@@ -363,15 +466,15 @@
     var out = new ImageData(new Uint8ClampedArray(src.data), CUP_WIDTH, CUP_HEIGHT);
     var inv = !!tone.invert;
     if (tone.toneMode === "binary") {
-      applyBinaryThreshold(out, tone.threshold, inv);
+      applyBinaryThreshold(out, tone.threshold, tone.binBold, inv);
     } else if (tone.toneMode === "dots") {
       applyDotMatrix(out, tone.density, tone.threshold, tone.pattern, inv);
     } else if (tone.toneMode === "atkinson") {
-      applyAtkinson(out, tone.lo, tone.hi, tone.gamma, tone.sharpen, inv);
+      applyAtkinson(out, tone.lo, tone.hi, tone.gamma, tone.sharpen, tone.thermalScale, tone.atkBold, inv);
     } else if (tone.toneMode === "sketch") {
-      applySketch(out, tone.sketchRad, tone.sketchK, tone.edgeBoost, inv);
+      applySketch(out, tone.sketchRad, tone.sketchK, tone.edgeBoost, tone.sketchBold, inv);
     } else {
-      applyBinaryThreshold(out, tone.threshold, inv);
+      applyBinaryThreshold(out, tone.threshold, tone.binBold, inv);
     }
     return out;
   }

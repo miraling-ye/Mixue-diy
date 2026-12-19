@@ -667,43 +667,61 @@
 
         <!-- Atkinson 参数 -->
         <div class="controls-pane" id="paneAtkinson">
+          <div class="row" style="justify-content:space-between;margin-bottom:12px">
+            <span class="muted">热敏点距（防糊黑块）</span>
+            <div class="seg">
+              <button data-tscale="3" onclick="setThermalScale(3)">3× 热敏推荐</button>
+              <button data-tscale="2" onclick="setThermalScale(2)">2× 细腻</button>
+              <button data-tscale="1" onclick="setThermalScale(1)">1× 原始</button>
+            </div>
+          </div>
           <div class="slider">
-            <div class="lab"><span>高光白点（越小背景越纯白）</span><span class="val" id="hiVal">238</span></div>
-            <input type="range" id="atkHi" min="160" max="255" step="1" value="238" oninput="onTone()">
+            <div class="lab"><span>线条加粗（防细线断墨）</span><span class="val" id="atkBoldVal">0 px</span></div>
+            <input type="range" id="atkBold" min="0" max="3" step="1" value="0" oninput="onTone()">
+            <div class="ends"><span>原始</span><span>加粗防断线</span></div>
+          </div>
+          <div class="slider">
+            <div class="lab"><span>高光白点（越小背景越纯白）</span><span class="val" id="hiVal">235</span></div>
+            <input type="range" id="atkHi" min="160" max="255" step="1" value="235" oninput="onTone()">
             <div class="ends"><span>更干净</span><span>保留浅灰</span></div>
           </div>
           <div class="slider">
-            <div class="lab"><span>暗部黑点（越大暗部越扎实）</span><span class="val" id="loVal">85</span></div>
-            <input type="range" id="atkLo" min="0" max="160" step="1" value="85" oninput="onTone()">
+            <div class="lab"><span>暗部黑点（越大暗部越扎实）</span><span class="val" id="loVal">65</span></div>
+            <input type="range" id="atkLo" min="0" max="160" step="1" value="65" oninput="onTone()">
             <div class="ends"><span>柔和</span><span>深邃</span></div>
           </div>
           <div class="slider">
-            <div class="lab"><span>轮廓锐化</span><span class="val" id="sharpVal">0.35</span></div>
-            <input type="range" id="atkSharp" min="0" max="1.5" step="0.05" value="0.35" oninput="onTone()">
+            <div class="lab"><span>轮廓锐化</span><span class="val" id="sharpVal">0.60</span></div>
+            <input type="range" id="atkSharp" min="0" max="1.5" step="0.05" value="0.60" oninput="onTone()">
             <div class="ends"><span>无</span><span>锐利</span></div>
           </div>
           <div class="slider">
-            <div class="lab"><span>中间调亮度（Gamma）</span><span class="val" id="gammaVal">1.00</span></div>
-            <input type="range" id="atkGamma" min="0.6" max="1.6" step="0.05" value="1.00" oninput="onTone()">
-            <div class="ends"><span>偏亮</span><span>偏暗</span></div>
+            <div class="lab"><span>中间调亮度（Gamma，越小越防糊）</span><span class="val" id="gammaVal">0.85</span></div>
+            <input type="range" id="atkGamma" min="0.55" max="1.5" step="0.05" value="0.85" oninput="onTone()">
+            <div class="ends"><span>偏亮防糊</span><span>偏暗</span></div>
           </div>
         </div>
 
         <!-- 智能线稿参数 -->
         <div class="controls-pane" id="paneSketch" style="display:none">
           <div class="slider">
+            <div class="lab"><span>线条加粗（热敏实测推荐 2px）</span><span class="val" id="skBoldVal">2 px</span></div>
+            <input type="range" id="skBold" min="0" max="3" step="1" value="2" oninput="onTone()">
+            <div class="ends"><span>细线</span><span>粗实不断线</span></div>
+          </div>
+          <div class="slider">
             <div class="lab"><span>局部窗口半径</span><span class="val" id="skRadVal">15</span></div>
             <input type="range" id="skRad" min="5" max="35" step="1" value="15" oninput="onTone()">
             <div class="ends"><span>精细纹理</span><span>大块轮廓</span></div>
           </div>
           <div class="slider">
-            <div class="lab"><span>线条灵敏度</span><span class="val" id="skKVal">0.22</span></div>
-            <input type="range" id="skK" min="0.05" max="0.50" step="0.01" value="0.22" oninput="onTone()">
+            <div class="lab"><span>线条灵敏度</span><span class="val" id="skKVal">0.20</span></div>
+            <input type="range" id="skK" min="0.05" max="0.50" step="0.01" value="0.20" oninput="onTone()">
             <div class="ends"><span>线条更重</span><span>更干净</span></div>
           </div>
           <div class="slider">
-            <div class="lab"><span>Sobel 边缘增强</span><span class="val" id="skEdgeVal">0.35</span></div>
-            <input type="range" id="skEdge" min="0" max="1.0" step="0.05" value="0.35" oninput="onTone()">
+            <div class="lab"><span>Sobel 边缘增强</span><span class="val" id="skEdgeVal">0.55</span></div>
+            <input type="range" id="skEdge" min="0" max="1.2" step="0.05" value="0.55" oninput="onTone()">
             <div class="ends"><span>平滑</span><span>强化描边</span></div>
           </div>
         </div>
@@ -714,6 +732,11 @@
             <div class="lab"><span>明暗分界</span><span class="val" id="thrVal">170</span></div>
             <input type="range" id="thr" min="60" max="220" step="5" value="170" oninput="onTone()">
             <div class="ends"><span>更白</span><span>更黑</span></div>
+          </div>
+          <div class="slider" id="binBoldBox">
+            <div class="lab"><span>线条加粗（防细线没打出来）</span><span class="val" id="binBoldVal">1 px</span></div>
+            <input type="range" id="binBold" min="0" max="3" step="1" value="1" oninput="onTone()">
+            <div class="ends"><span>原始</span><span>加粗防断线</span></div>
           </div>
           <div id="dotsBox" style="display:none;margin-top:12px">
             <div class="slider">
@@ -826,15 +849,19 @@ function defaultTone(mode) {
   return {
     toneMode: mode || 'atkinson',
     threshold: 170,
+    binBold: 1,
     density: 6,
     pattern: 'circle',
-    lo: 85,
-    hi: 238,
-    gamma: 1.0,
-    sharpen: 0.35,
+    lo: 65,
+    hi: 235,
+    gamma: 0.85,
+    sharpen: 0.60,
+    thermalScale: 3,
+    atkBold: 0,
     sketchRad: 15,
-    sketchK: 0.22,
-    edgeBoost: 0.35,
+    sketchK: 0.20,
+    edgeBoost: 0.55,
+    sketchBold: 2,
     invert: false
   };
 }
@@ -889,14 +916,20 @@ function syncUI() {
   $('#paneSketch').style.display = t.toneMode === 'sketch' ? 'block' : 'none';
   $('#paneBasic').style.display = (t.toneMode === 'binary' || t.toneMode === 'dots') ? 'block' : 'none';
   $('#dotsBox').style.display = t.toneMode === 'dots' ? 'block' : 'none';
+  $('#binBoldBox').style.display = t.toneMode === 'binary' ? 'block' : 'none';
 
   // Atkinson sliders
+  document.querySelectorAll('[data-tscale]').forEach(b => {
+    b.classList.toggle('on', parseInt(b.dataset.tscale, 10) === t.thermalScale);
+  });
+  $('#atkBold').value = t.atkBold; $('#atkBoldVal').textContent = t.atkBold + ' px';
   $('#atkHi').value = t.hi; $('#hiVal').textContent = t.hi;
   $('#atkLo').value = t.lo; $('#loVal').textContent = t.lo;
   $('#atkSharp').value = t.sharpen; $('#sharpVal').textContent = Number(t.sharpen).toFixed(2);
   $('#atkGamma').value = t.gamma; $('#gammaVal').textContent = Number(t.gamma).toFixed(2);
 
   // Sketch sliders
+  $('#skBold').value = t.sketchBold; $('#skBoldVal').textContent = t.sketchBold + ' px';
   $('#skRad').value = t.sketchRad; $('#skRadVal').textContent = t.sketchRad;
   $('#skK').value = t.sketchK; $('#skKVal').textContent = Number(t.sketchK).toFixed(2);
   $('#skEdge').value = t.edgeBoost; $('#skEdgeVal').textContent = Number(t.edgeBoost).toFixed(2);
@@ -906,6 +939,7 @@ function syncUI() {
   $('#thr').min = t.toneMode === 'binary' ? E.BINARY_THRESHOLD.min : 40;
   $('#thr').value = sliderVal;
   $('#thrVal').textContent = t.threshold;
+  $('#binBold').value = t.binBold; $('#binBoldVal').textContent = t.binBold + ' px';
   $('#den').value = t.density; $('#denVal').textContent = t.density;
   $('#invertChk').checked = !!t.invert;
 
@@ -941,13 +975,13 @@ function draw() {
   if (state.comparing) {
     $('#stageInfo').textContent = '原图对比';
   } else if (t.toneMode === 'atkinson') {
-    $('#stageInfo').textContent = `Atkinson · 白点 ${t.hi} / 黑点 ${t.lo} / 锐化 ${Number(t.sharpen).toFixed(2)}`;
+    $('#stageInfo').textContent = `Atkinson ${t.thermalScale}×点距 · 加粗 ${t.atkBold}px · 白点 ${t.hi}`;
   } else if (t.toneMode === 'sketch') {
-    $('#stageInfo').textContent = `智能线稿 · 半径 ${t.sketchRad} / 灵敏 ${Number(t.sketchK).toFixed(2)}`;
+    $('#stageInfo').textContent = `智能线稿 · 加粗 ${t.sketchBold}px · 灵敏 ${Number(t.sketchK).toFixed(2)}`;
   } else if (t.toneMode === 'dots') {
     $('#stageInfo').textContent = `点阵 ${t.density} · ${t.pattern} · 阈值 ${t.threshold}`;
   } else {
-    $('#stageInfo').textContent = `黑白二值 · 阈值 ${t.threshold}`;
+    $('#stageInfo').textContent = `黑白二值 · 阈值 ${t.threshold} · 加粗 ${t.binBold}px`;
   }
 }
 
@@ -989,23 +1023,27 @@ function setCompare(on) { if (!state.image) return; state.comparing = on; draw()
 
 function setMode(m) { state.tone.toneMode = m; syncUI(); draw(); markDirty(); }
 function setPattern(p) { state.tone.pattern = p; syncUI(); draw(); markDirty(); }
+function setThermalScale(s) { state.tone.thermalScale = s; syncUI(); draw(); markDirty(); }
 function onInvert() { state.tone.invert = $('#invertChk').checked; draw(); markDirty(); }
 function resetTone() { state.tone = defaultTone(state.tone.toneMode); syncUI(); draw(); markDirty(); }
 
 function onTone() {
   const t = state.tone;
+  t.atkBold = parseInt($('#atkBold').value, 10);
   t.hi = parseInt($('#atkHi').value, 10);
   t.lo = parseInt($('#atkLo').value, 10);
   if (t.lo >= t.hi - 10) t.lo = Math.max(0, t.hi - 10);
   t.sharpen = parseFloat($('#atkSharp').value);
   t.gamma = parseFloat($('#atkGamma').value);
 
+  t.sketchBold = parseInt($('#skBold').value, 10);
   t.sketchRad = parseInt($('#skRad').value, 10);
   t.sketchK = parseFloat($('#skK').value);
   t.edgeBoost = parseFloat($('#skEdge').value);
 
   const sliderVal = parseFloat($('#thr').value);
   t.threshold = t.toneMode === 'binary' ? sliderVal : 260 - sliderVal;
+  t.binBold = parseInt($('#binBold').value, 10);
   t.density = parseInt($('#den').value, 10);
 
   syncUI(); draw(); markDirty();
