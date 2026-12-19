@@ -4,6 +4,7 @@ work/
 # 编译产物
 *.exe
 /mixue
+dist/
 
 # Python 缓存
 __pycache__/
