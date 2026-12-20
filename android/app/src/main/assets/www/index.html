@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>蜜雪杯贴 DIY</title>
+<style>
+  :root {
+    --bg: #f8f9fb;
+    --surface: #ffffff;
+    --surface-sub: #f3f4f6;
+    --border: #eaecf0;
+    --border-strong: #d5d9e2;
+    --text: #111827;
+    --text-2: #4b5563;
+    --text-3: #8a94a6;
+    --ink: #111827;
+    --ok: #047857;
+    --ok-bg: #ecfdf5;
+    --ok-bd: #a7f3d0;
+    --err: #be123c;
+    --err-bg: #fff1f2;
+    --err-bd: #fecdd3;
+    --radius: 14px;
+    --radius-sm: 10px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Roboto", "PingFang SC", sans-serif;
+  }
+  button { font-family: inherit; white-space: nowrap; cursor: pointer; }
+
+  .topbar {
+    position: sticky; top: 0; z-index: 30;
+    background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 14px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; }
+  .brand-mark {
+    width: 28px; height: 28px; border-radius: 8px;
+    background: var(--ink); color: #fff;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 13px;
+  }
+  .brand h1 { font-size: 15px; font-weight: 650; margin: 0; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 500;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text-2);
+  }
+  .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
+  .pill.ok { color: var(--ok); border-color: var(--ok-bd); background: var(--ok-bg); }
+  .pill.ok .dot { background: var(--ok); }
+
+  main { max-width: 600px; margin: 0 auto; padding: 14px 12px 44px; display: flex; flex-direction: column; gap: 14px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 15px;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03);
+  }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+  .card-title { font-size: 14px; font-weight: 650; margin: 0; }
+  .muted { font-size: 12px; color: var(--text-3); }
+
+  .canvas-frame {
+    background: var(--surface-sub); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px;
+    display: flex; justify-content: center;
+  }
+  .canvas-wrap {
+    position: relative; width: 100%; max-width: 340px;
+    aspect-ratio: 900 / 1230; background: #fff;
+    border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+  }
+  .canvas-wrap canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .empty-overlay {
+    position: absolute; inset: 0; background: #fff;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 8px; padding: 20px; text-align: center;
+  }
+  .empty-icon {
+    width: 44px; height: 44px; border-radius: 12px;
+    border: 1px dashed var(--border-strong); color: var(--text-3);
+    display: flex; align-items: center; justify-content: center; font-size: 22px;
+  }
+
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn {
+    border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
+    border-radius: var(--radius-sm); padding: 8px 13px; font-size: 13px; font-weight: 500;
+    min-height: 36px;
+  }
+  .btn.primary { background: var(--ink); color: #fff; border-color: var(--ink); font-weight: 600; }
+  .btn.sm { padding: 5px 10px; font-size: 12px; min-height: 32px; }
+  .btn.ghost { border-color: transparent; background: transparent; color: var(--text-2); }
+  .btn.danger { color: var(--err); border-color: var(--err-bd); }
+  .btn:disabled { opacity: 0.45; }
+
+  .seg {
+    display: inline-flex; background: var(--surface-sub); padding: 3px;
+    border-radius: 10px; border: 1px solid var(--border); gap: 2px;
+  }
+  .seg button {
+    border: none; background: transparent; color: var(--text-2);
+    border-radius: 7px; padding: 6px 10px; font-size: 12px; font-weight: 500;
+  }
+  .seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+
+  .mode-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .mode-card {
+    text-align: left; border: 1px solid var(--border); background: var(--surface);
+    border-radius: 11px; padding: 10px 11px; display: flex; flex-direction: column; gap: 3px;
+  }
+  .mode-card.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+  .mode-card .mc-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .mode-card .mc-name { font-size: 13px; font-weight: 600; color: var(--text); }
+  .mode-card .mc-desc { font-size: 11px; color: var(--text-3); white-space: normal; line-height: 1.3; }
+  .tag {
+    font-size: 10px; padding: 1px 6px; border-radius: 999px; font-weight: 600;
+    background: var(--surface-sub); color: var(--text-2);
+  }
+  .mode-card.on .tag { background: var(--ink); color: #fff; }
+
+  .controls-pane { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .slider { margin-top: 11px; }
+  .slider:first-child { margin-top: 0; }
+  .slider .lab { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-2); margin-bottom: 4px; }
+  .slider .val { font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; height: 22px; accent-color: var(--ink); }
+
+  .field { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+  .field:first-child { margin-top: 0; }
+  .field input {
+    flex: 1; min-width: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+    padding: 9px 11px; font-size: 14px; background: var(--surface); color: var(--text);
+  }
+
+  .works-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+  .work-item {
+    border: 1px solid var(--border); border-radius: 10px; padding: 6px;
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .work-item img { width: 100%; aspect-ratio: 900 / 1230; object-fit: contain; background: var(--surface-sub); border-radius: 6px; }
+  .work-item .wid { font-size: 10px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
+
+  details summary {
+    cursor: pointer; font-size: 13px; font-weight: 600;
+    display: flex; align-items: center; justify-content: space-between; list-style: none;
+  }
+  details summary::-webkit-details-marker { display: none; }
+  pre.log-box {
+    background: var(--surface-sub); color: var(--text-2); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px; margin: 10px 0 0;
+    font: 11px/1.55 ui-monospace, monospace; max-height: 200px; overflow: auto; white-space: pre-wrap;
+  }
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+    background: rgba(17, 24, 39, 0.92); color: #fff; padding: 9px 16px;
+    border-radius: 999px; font-size: 12.5px; z-index: 99; display: none;
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">雪</span>
+    <h1>蜜雪杯贴 DIY</h1>
+  </div>
+  <div class="row" style="gap:6px">
+    <span class="pill" id="pillLogin"><span class="dot"></span>未登录</span>
+    <button class="btn sm" onclick="openH5()">官方 H5</button>
+  </div>
+</header>
+
+<main>
+  <!-- 1. 画布预览 -->
+  <section class="card">
+    <div class="card-head" style="margin-bottom:8px">
+      <span style="font-size:12.5px;font-weight:600" id="imgName">选择相册图片</span>
+      <span class="muted" id="stageInfo">900 × 1230</span>
+    </div>
+    <div class="canvas-frame">
+      <div class="canvas-wrap">
+        <canvas id="canvas" width="900" height="1230"></canvas>
+        <label class="empty-overlay" id="emptyOverlay">
+          <span class="empty-icon">+</span>
+          <strong style="font-size:14px">点击从相册选图</strong>
+          <span class="muted">单指拖动 · 双指缩放</span>
+          <input type="file" id="fileInput" accept="image/*" style="display:none" onchange="pickImage(this.files[0])">
+        </label>
+      </div>
+    </div>
+    <div class="row" style="margin-top:10px;justify-content:space-between">
+      <div class="seg">
+        <button id="fitContain" onclick="setFit('contain')">完整</button>
+        <button id="fitCover" onclick="setFit('cover')">填满</button>
+      </div>
+      <div class="row" style="gap:6px">
+        <button class="btn sm" onclick="rotate()">旋转</button>
+        <button class="btn sm" onclick="resetView()">居中</button>
+        <button class="btn sm"
+                onpointerdown="setCompare(true)" onpointerup="setCompare(false)"
+                onpointerleave="setCompare(false)" onpointercancel="setCompare(false)">原图</button>
+        <button class="btn sm" onclick="$('#fileInput').click()">换图</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. 转换方案 -->
+  <section class="card">
+    <div class="card-head">
+      <h2 class="card-title">转换方案</h2>
+      <span class="muted" id="modeBadge">Atkinson 抖动</span>
+    </div>
+    <div class="mode-grid">
+      <button class="mode-card" id="modeAtkinson" onclick="setMode('atkinson')">
+        <div class="mc-top"><span class="mc-name">Atkinson 抖动</span><span class="tag">推荐</span></div>
+        <span class="mc-desc">3×热敏点距，高光纯白不糊黑</span>
+      </button>
+      <button class="mode-card" id="modeSketch" onclick="setMode('sketch')">
+        <div class="mc-top"><span class="mc-name">智能线稿</span><span class="tag">漫画风</span></div>
+        <span class="mc-desc">线条加粗防断墨 + 可选点阵灰度</span>
+      </button>
+      <button class="mode-card" id="modeBinary" onclick="setMode('binary')">
+        <div class="mc-top"><span class="mc-name">黑白二值</span></div>
+        <span class="mc-desc">经典阈值 + 线条加粗</span>
+      </button>
+      <button class="mode-card" id="modeDots" onclick="setMode('dots')">
+        <div class="mc-top"><span class="mc-name">黑白点阵</span></div>
+        <span class="mc-desc">复古印刷半调网点</span>
+      </button>
+    </div>
+
+    <div class="controls-pane" id="paneAtkinson">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <span class="muted">热敏点距</span>
+        <div class="seg">
+          <button data-tscale="3" onclick="setThermalScale(3)">3× 推荐</button>
+          <button data-tscale="2" onclick="setThermalScale(2)">2× 细腻</button>
+          <button data-tscale="1" onclick="setThermalScale(1)">1× 原始</button>
+        </div>
+      </div>
+      <div class="slider">
+        <div class="lab"><span>线条加粗</span><span class="val" id="atkBoldVal">0 px</span></div>
+        <input type="range" id="atkBold" min="0" max="3" step="1" value="0" oninput="onTone()">
+      </div>
+      <div class="slider">
+        <div class="lab"><span>高光白点</span><span class="val" id="hiVal">235</span></div>
+        <input type="range" id="atkHi" min="160" max="255" step="1" value="235" oninput="onTone()">
+      </div>
+      <div class="slider">
+        <div class="lab"><span>暗部黑点</span><span class="val" id="loVal">65</span></div>
+        <input type="range" id="atkLo" min="0" max="160" step="1" value="65" oninput="onTone()">
+      </div>
+      <div class="slider">
+        <div class="lab"><span>轮廓锐化</span><span class="val" id="sharpVal">0.60</span></div>
+        <input type="range" id="atkSharp" min="0" max="1.5" step="0.05" value="0.60" oninput="onTone()">
+      </div>
+      <div class="slider">
+        <div class="lab"><span>中间调亮度 (Gamma)</span><span class="val" id="gammaVal">0.85</span></div>
+        <input type="range" id="atkGamma" min="0.55" max="1.5" step="0.05" value="0.85" oninput="onTone()">
+      </div>
+    </div>
+
+    <div class="controls-pane" id="paneSketch" style="display:none">
+      <div class="slider">
+        <div class="lab"><span>线条加粗（热敏推荐 2px）</span><span class="val" id="skBoldVal">2 px</span></div>
+        <input type="range" id="skBold" min="0" max="3" step="1" value="2" oninput="onTone()">
+      </div>
+      <div class="slider">
+        <div class="lab"><span>局部窗口半径</span><span class="val" id="skRadVal">15</span></div>
+        <input type="range" id="skRad" min="5" max="35" step="1" value="15" oninput="onTone()">
+      </div>
+      <div class="slider">
+        <div class="lab"><span>线条灵敏度</span><span class="val" id="skKVal">0.20</span></div>
+        <input type="range" id="skK" min="0.05" max="0.50" step="0.01" value="0.20" oninput="onTone()">
+      </div>
+      <div class="slider">
+        <div class="lab"><span>Sobel 边缘增强</span><span class="val" id="skEdgeVal">0.55</span></div>
+        <input type="range" id="skEdge" min="0" max="1.2" step="0.05" value="0.55" oninput="onTone()">
+      </div>
+      <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600">
+          <input type="checkbox" id="skToneChk" onchange="onTone()">
+          线稿内叠加点阵灰度（漫画网点风）
+        </label>
+        <div id="skToneBox" style="display:none;margin-top:10px">
+          <div class="slider">
+            <div class="lab"><span>灰阶网点范围</span><span class="val" id="skCutVal">195</span></div>
+            <input type="range" id="skCut" min="120" max="240" step="5" value="195" oninput="onTone()">
+          </div>
+          <div class="slider">
+            <div class="lab"><span>网点大小</span><span class="val" id="skDotVal">9 px</span></div>
+            <input type="range" id="skDot" min="4" max="18" step="1" value="9" oninput="onTone()">
+          </div>
+          <div class="row" style="margin-top:8px;justify-content:space-between">
+            <span class="muted">网点形状</span>
+            <div class="seg">
+              <button data-skpat="circle" onclick="setSketchDotPat('circle')">圆形</button>
+              <button data-skpat="diamond" onclick="setSketchDotPat('diamond')">菱形</button>
+              <button data-skpat="cross" onclick="setSketchDotPat('cross')">十字</button>
+              <button data-skpat="grid" onclick="setSketchDotPat('grid')">网格</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls-pane" id="paneBasic" style="display:none">
+      <div class="slider">
+        <div class="lab"><span>明暗分界</span><span class="val" id="thrVal">170</span></div>
+        <input type="range" id="thr" min="60" max="220" step="5" value="170" oninput="onTone()">
+      </div>
+      <div class="slider" id="binBoldBox">
+        <div class="lab"><span>线条加粗</span><span class="val" id="binBoldVal">1 px</span></div>
+        <input type="range" id="binBold" min="0" max="3" step="1" value="1" oninput="onTone()">
+      </div>
+      <div id="dotsBox" style="display:none;margin-top:10px">
+        <div class="slider">
+          <div class="lab"><span>网点大小</span><span class="val" id="denVal">6</span></div>
+          <input type="range" id="den" min="2" max="24" step="1" value="6" oninput="onTone()">
+        </div>
+        <div class="row" style="margin-top:8px;justify-content:space-between">
+          <span class="muted">网点形状</span>
+          <div class="seg">
+            <button data-pat="circle" onclick="setPattern('circle')">圆形</button>
+            <button data-pat="diamond" onclick="setPattern('diamond')">菱形</button>
+            <button data-pat="cross" onclick="setPattern('cross')">十字</button>
+            <button data-pat="grid" onclick="setPattern('grid')">网格</button>
+          </div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn sm" onclick="autoTone()">大津法自动阈值</button>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);justify-content:space-between">
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-2)">
+        <input type="checkbox" id="invertChk" onchange="onInvert()"> 反色
+      </label>
+      <button class="btn sm ghost" onclick="resetTone()">恢复默认</button>
+    </div>
+  </section>
+
+  <!-- 3. 上传与保存 -->
+  <section class="card">
+    <div class="card-head">
+      <h2 class="card-title">导出与上传</h2>
+      <span class="muted" id="upHint">就绪</span>
+    </div>
+    <div class="row">
+      <button class="btn primary" id="upBtn" style="flex:1" onclick="uploadNow(false)">上传到蜜雪账号</button>
+      <button class="btn" onclick="saveGallery()">存到相册</button>
+    </div>
+  </section>
+
+  <!-- 4. 账号登录 & 作品 -->
+  <section class="card">
+    <div class="card-head">
+      <h2 class="card-title">蜜雪账号</h2>
+      <span class="muted">凭证仅存内存</span>
+    </div>
+    <div class="field">
+      <input type="tel" id="phone" inputmode="numeric" maxlength="11" placeholder="11 位手机号">
+      <button class="btn" id="sendCodeBtn" onclick="sendCode()">发验证码</button>
+    </div>
+    <div class="field">
+      <input type="tel" id="smsCode" inputmode="numeric" maxlength="6" placeholder="6 位短信码">
+      <button class="btn primary" id="loginBtn" onclick="doLogin()">登录</button>
+    </div>
+    <p class="muted" id="loginMsg" style="margin:8px 0 0">点「发验证码」会弹出官方滑块，请手动拖动通过。</p>
+
+    <details id="worksDetails" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
+      <summary onclick="setTimeout(loadWorks, 50)">我的账号作品</summary>
+      <div class="works-grid" id="worksGrid"></div>
+    </details>
+  </section>
+
+  <!-- 5. 日志 -->
+  <section class="card">
+    <details id="logDetails">
+      <summary>运行日志</summary>
+      <pre class="log-box" id="log">（尚无日志）</pre>
+    </details>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script src="./editor.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const E = window.MixueEditor;
+const N = window.MixueNative;
+
+function defaultTone(mode) {
+  return {
+    toneMode: mode || 'atkinson',
+    threshold: 170, binBold: 1, density: 6, pattern: 'circle',
+    lo: 65, hi: 235, gamma: 0.85, sharpen: 0.60, thermalScale: 3, atkBold: 0,
+    sketchRad: 15, sketchK: 0.20, edgeBoost: 0.55, sketchBold: 2,
+    sketchTone: false, sketchToneCut: 195, sketchDotSize: 9, sketchDotPat: 'circle',
+    invert: false
+  };
+}
+
+let state = {
+  image: null, imageName: null,
+  tone: defaultTone('atkinson'),
+  view: { fit: 'contain', rotate: 0, offsetX: 0, offsetY: 0, zoom: 1 },
+  comparing: false
+};
+let pendingAction = null; // 'upload' | 'upload_clean' | 'gallery'
+let logs = [];
+
+function toast(msg) {
+  const el = $('#toast');
+  el.textContent = msg; el.style.display = 'block';
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.style.display = 'none', 2200);
+}
+
+const MODE_LABELS = { atkinson: 'Atkinson 抖动', sketch: '智能线稿', binary: '黑白二值', dots: '黑白点阵' };
+
+function syncUI() {
+  const t = state.tone;
+  $('#modeBadge').textContent = MODE_LABELS[t.toneMode] || t.toneMode;
+  ['Atkinson', 'Sketch', 'Binary', 'Dots'].forEach(k => $('#mode' + k).classList.toggle('on', t.toneMode === k.toLowerCase()));
+  $('#paneAtkinson').style.display = t.toneMode === 'atkinson' ? 'block' : 'none';
+  $('#paneSketch').style.display = t.toneMode === 'sketch' ? 'block' : 'none';
+  $('#paneBasic').style.display = (t.toneMode === 'binary' || t.toneMode === 'dots') ? 'block' : 'none';
+  $('#dotsBox').style.display = t.toneMode === 'dots' ? 'block' : 'none';
+  $('#binBoldBox').style.display = t.toneMode === 'binary' ? 'block' : 'none';
+
+  document.querySelectorAll('[data-tscale]').forEach(b => b.classList.toggle('on', parseInt(b.dataset.tscale, 10) === t.thermalScale));
+  $('#atkBold').value = t.atkBold; $('#atkBoldVal').textContent = t.atkBold + ' px';
+  $('#atkHi').value = t.hi; $('#hiVal').textContent = t.hi;
+  $('#atkLo').value = t.lo; $('#loVal').textContent = t.lo;
+  $('#atkSharp').value = t.sharpen; $('#sharpVal').textContent = Number(t.sharpen).toFixed(2);
+  $('#atkGamma').value = t.gamma; $('#gammaVal').textContent = Number(t.gamma).toFixed(2);
+
+  $('#skBold').value = t.sketchBold; $('#skBoldVal').textContent = t.sketchBold + ' px';
+  $('#skRad').value = t.sketchRad; $('#skRadVal').textContent = t.sketchRad;
+  $('#skK').value = t.sketchK; $('#skKVal').textContent = Number(t.sketchK).toFixed(2);
+  $('#skEdge').value = t.edgeBoost; $('#skEdgeVal').textContent = Number(t.edgeBoost).toFixed(2);
+  $('#skToneChk').checked = !!t.sketchTone;
+  $('#skToneBox').style.display = t.sketchTone ? 'block' : 'none';
+  $('#skCut').value = t.sketchToneCut; $('#skCutVal').textContent = t.sketchToneCut;
+  $('#skDot').value = t.sketchDotSize; $('#skDotVal').textContent = t.sketchDotSize + ' px';
+  document.querySelectorAll('[data-skpat]').forEach(b => b.classList.toggle('on', b.dataset.skpat === t.sketchDotPat));
+
+  const sliderVal = t.toneMode === 'binary' ? t.threshold : 260 - t.threshold;
+  $('#thr').min = t.toneMode === 'binary' ? E.BINARY_THRESHOLD.min : 40;
+  $('#thr').value = sliderVal; $('#thrVal').textContent = t.threshold;
+  $('#binBold').value = t.binBold; $('#binBoldVal').textContent = t.binBold + ' px';
+  $('#den').value = t.density; $('#denVal').textContent = t.density;
+  document.querySelectorAll('[data-pat]').forEach(b => b.classList.toggle('on', b.dataset.pat === t.pattern));
+
+  $('#invertChk').checked = !!t.invert;
+  $('#fitCover').classList.toggle('on', state.view.fit === 'cover');
+  $('#fitContain').classList.toggle('on', state.view.fit === 'contain');
+  $('#emptyOverlay').style.display = state.image ? 'none' : 'flex';
+}
+
+function draw() {
+  const cv = $('#canvas'), ctx = cv.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height);
+  if (!state.image) return;
+  const data = state.comparing
+    ? E.renderOriginal(state.image, state.view)
+    : E.renderBase(state.image, state.tone, state.view);
+  ctx.putImageData(data, 0, 0);
+}
+
+function pickImage(file) {
+  if (!file) return;
+  E.importImage(file).then(img => {
+    state.image = img; state.imageName = file.name || '相册图片';
+    state.view = { fit: state.view.fit, rotate: 0, offsetX: 0, offsetY: 0, zoom: 1 };
+    $('#imgName').textContent = state.imageName;
+    const t = E.autoThreshold(img, state.view);
+    if (t !== undefined) state.tone.threshold = E.snapBinaryThreshold(t);
+    syncUI(); draw();
+  }).catch(e => toast('读取失败: ' + e.message));
+}
+
+function setFit(f) { state.view.fit = f; state.view.offsetX = 0; state.view.offsetY = 0; state.view.zoom = 1; syncUI(); draw(); }
+function rotate() { state.view.rotate = (state.view.rotate + 90) % 360; state.view.offsetX = 0; state.view.offsetY = 0; syncUI(); draw(); }
+function resetView() { state.view.offsetX = 0; state.view.offsetY = 0; state.view.zoom = 1; syncUI(); draw(); }
+function setCompare(on) { if (!state.image) return; state.comparing = on; draw(); }
+function setMode(m) { state.tone.toneMode = m; syncUI(); draw(); }
+function setPattern(p) { state.tone.pattern = p; syncUI(); draw(); }
+function setSketchDotPat(p) { state.tone.sketchDotPat = p; syncUI(); draw(); }
+function setThermalScale(s) { state.tone.thermalScale = s; syncUI(); draw(); }
+function onInvert() { state.tone.invert = $('#invertChk').checked; draw(); }
+function resetTone() { state.tone = defaultTone(state.tone.toneMode); syncUI(); draw(); }
+
+function onTone() {
+  const t = state.tone;
+  t.atkBold = parseInt($('#atkBold').value, 10);
+  t.hi = parseInt($('#atkHi').value, 10);
+  t.lo = parseInt($('#atkLo').value, 10);
+  if (t.lo >= t.hi - 10) t.lo = Math.max(0, t.hi - 10);
+  t.sharpen = parseFloat($('#atkSharp').value);
+  t.gamma = parseFloat($('#atkGamma').value);
+
+  t.sketchBold = parseInt($('#skBold').value, 10);
+  t.sketchRad = parseInt($('#skRad').value, 10);
+  t.sketchK = parseFloat($('#skK').value);
+  t.edgeBoost = parseFloat($('#skEdge').value);
+  t.sketchTone = $('#skToneChk').checked;
+  t.sketchToneCut = parseInt($('#skCut').value, 10);
+  t.sketchDotSize = parseInt($('#skDot').value, 10);
+
+  const sv = parseFloat($('#thr').value);
+  t.threshold = t.toneMode === 'binary' ? sv : 260 - sv;
+  t.binBold = parseInt($('#binBold').value, 10);
+  t.density = parseInt($('#den').value, 10);
+  syncUI(); draw();
+}
+
+function autoTone() {
+  if (!state.image) { toast('请先选择图片'); return; }
+  const t = E.autoThreshold(state.image, state.view);
+  if (t !== undefined) { state.tone.threshold = E.snapBinaryThreshold(t); syncUI(); draw(); }
+}
+
+// 单指拖动 + 双指缩放
+(function bindTouch() {
+  const cv = $('#canvas');
+  let pts = new Map(), startDist = 0, startZoom = 1, sx = 0, sy = 0, ox = 0, oy = 0;
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  cv.addEventListener('pointerdown', e => {
+    if (!state.image) return;
+    cv.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) {
+      sx = e.clientX; sy = e.clientY; ox = state.view.offsetX; oy = state.view.offsetY;
+    } else if (pts.size === 2) {
+      const a = Array.from(pts.values());
+      startDist = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+      startZoom = state.view.zoom;
+    }
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId) || !state.image) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) {
+      const k = cv.clientWidth / cv.width;
+      const b = E.offsetBounds(state.image, state.view);
+      state.view.offsetX = clamp(ox + (e.clientX - sx) / k, -b.maxX, b.maxX);
+      state.view.offsetY = clamp(oy + (e.clientY - sy) / k, -b.maxY, b.maxY);
+      draw();
+    } else if (pts.size === 2 && startDist > 10) {
+      const a = Array.from(pts.values());
+      const dist = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+      state.view.zoom = clamp(startZoom * (dist / startDist), 0.5, 2.5);
+      draw();
+    }
+  });
+  const end = e => { pts.delete(e.pointerId); };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+})();
+
+function exportCanvasBase64() {
+  const data = E.renderBase(state.image, state.tone, state.view);
+  const off = document.createElement('canvas');
+  off.width = E.CUP_WIDTH; off.height = E.CUP_HEIGHT;
+  off.getContext('2d').putImageData(data, 0, 0);
+  return off.toDataURL('image/png').split(',')[1];
+}
+
+function uploadNow(cleanup) {
+  if (!state.image) { toast('请先选择图片'); return; }
+  if (!N) { toast('请在 Android App 中使用'); return; }
+  $('#logDetails').open = true;
+  $('#upBtn').disabled = true;
+  $('#upHint').textContent = '正在编码 1-bit PNG…';
+  pendingAction = cleanup ? 'upload_clean' : 'upload';
+  N.renderStrict(exportCanvasBase64());
+}
+
+function saveGallery() {
+  if (!state.image) { toast('请先选择图片'); return; }
+  if (!N) { toast('请在 Android App 中使用'); return; }
+  pendingAction = 'gallery';
+  N.renderStrict(exportCanvasBase64());
+}
+
+function sendCode() {
+  const ph = $('#phone').value.trim();
+  if (!/^\d{11}$/.test(ph)) { toast('请填写 11 位手机号'); return; }
+  $('#sendCodeBtn').disabled = true;
+  $('#loginMsg').textContent = '请在弹出的窗口里拖动滑块…';
+  N && N.sendCode(ph);
+}
+
+function doLogin() {
+  const ph = $('#phone').value.trim(), code = $('#smsCode').value.trim();
+  if (!/^\d{11}$/.test(ph) || !/^\d{4,8}$/.test(code)) { toast('请填写手机号和验证码'); return; }
+  $('#loginBtn').disabled = true;
+  $('#loginMsg').textContent = '登录中…';
+  N && N.loginVerify(ph, code);
+}
+
+function loadWorks() { N && N.listWorks(); }
+function deleteWork(id) { if (confirm('确定删除作品 ' + id + '？')) N && N.deleteWork(id); }
+function openH5() { N && N.openH5(); }
+
+window.__onNativeEvent = function (ev, data) {
+  if (ev === 'log') {
+    logs.push(`[${data.t}] ${data.s}`);
+    if (logs.length > 300) logs.shift();
+    $('#log').textContent = logs.join('\n');
+    $('#log').scrollTop = $('#log').scrollHeight;
+  } else if (ev === 'send_code') {
+    $('#sendCodeBtn').disabled = false;
+    $('#loginMsg').textContent = data.success ? '短信已发出，请填写 6 位验证码登录' : ('发码未成功: ' + (data.error || ''));
+    if (data.success) $('#smsCode').focus();
+  } else if (ev === 'login') {
+    $('#loginBtn').disabled = false;
+    $('#loginMsg').textContent = data.msg || '';
+    if (data.success) {
+      $('#smsCode').value = '';
+      $('#pillLogin').className = 'pill ok';
+      $('#pillLogin').innerHTML = `<span class="dot"></span>已登录`;
+      toast('登录成功');
+      loadWorks();
+    }
+  } else if (ev === 'render') {
+    if (!data.success) {
+      $('#upBtn').disabled = false;
+      $('#upHint').textContent = data.error || '编码失败';
+      pendingAction = null;
+      return;
+    }
+    if (pendingAction === 'gallery') {
+      pendingAction = null;
+      N.saveToGallery();
+    } else if (pendingAction === 'upload' || pendingAction === 'upload_clean') {
+      const cl = (pendingAction === 'upload_clean');
+      pendingAction = null;
+      $('#upHint').textContent = '正在上传并校验…';
+      N.uploadWork(cl);
+    }
+  } else if (ev === 'upload') {
+    $('#upBtn').disabled = false;
+    $('#upHint').textContent = data.success ? '上传并校验通过' : '上传失败，请看日志';
+    toast(data.success ? '上传成功！去官方 H5 选用即可' : '上传未通过，请查看日志');
+    if (data.success) loadWorks();
+  } else if (ev === 'works') {
+    const list = data.works || [];
+    $('#worksGrid').innerHTML = list.map(w => `
+      <div class="work-item">
+        <img src="${w.imageUrl}" loading="lazy">
+        <span class="wid">${w.id}</span>
+        <button class="btn sm danger" onclick="deleteWork('${w.id}')">删除</button>
+      </div>
+    `).join('') || '<span class="muted">暂无作品</span>';
+  } else if (ev === 'toast') {
+    toast(data.msg || '');
+  }
+};
+
+syncUI();
+draw();
+</script>
+</body>
+</html>
