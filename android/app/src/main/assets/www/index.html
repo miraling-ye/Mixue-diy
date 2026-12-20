@@ -365,7 +365,10 @@
   <section class="card">
     <div class="card-head">
       <h2 class="card-title">蜜雪账号</h2>
-      <span class="muted">凭证仅存内存</span>
+      <div class="row" style="gap:6px">
+        <span class="muted" id="accountMeta">凭证本机持久保存</span>
+        <button class="btn sm ghost" id="logoutBtn" style="display:none;color:var(--err)" onclick="doLogout()">退出登录</button>
+      </div>
     </div>
     <div class="field">
       <input type="tel" id="phone" inputmode="numeric" maxlength="11" placeholder="11 位手机号">
@@ -613,9 +616,28 @@ function doLogin() {
 function loadWorks() { N && N.listWorks(); }
 function deleteWork(id) { if (confirm('确定删除作品 ' + id + '？')) N && N.deleteWork(id); }
 function openH5() { N && N.openH5(); }
+function doLogout() { if (confirm('确定退出登录并清除本机保存的凭证？')) N && N.logout(); }
+
+function applySessionUI(loggedIn, phone) {
+  if (loggedIn) {
+    $('#pillLogin').className = 'pill ok';
+    $('#pillLogin').innerHTML = `<span class="dot"></span>已登录${phone ? ' ' + phone : ''}`;
+    $('#logoutBtn').style.display = 'inline-block';
+    $('#loginMsg').textContent = '已自动恢复上次登录凭证，可直接上传或管理作品。';
+  } else {
+    $('#pillLogin').className = 'pill';
+    $('#pillLogin').innerHTML = `<span class="dot"></span>未登录`;
+    $('#logoutBtn').style.display = 'none';
+    $('#worksGrid').innerHTML = '';
+    $('#loginMsg').textContent = '点「发验证码」会弹出官方滑块，请手动拖动通过。';
+  }
+}
 
 window.__onNativeEvent = function (ev, data) {
-  if (ev === 'log') {
+  if (ev === 'session') {
+    applySessionUI(!!data.logged_in, data.phone || '');
+    if (data.logged_in) loadWorks();
+  } else if (ev === 'log') {
     logs.push(`[${data.t}] ${data.s}`);
     if (logs.length > 300) logs.shift();
     $('#log').textContent = logs.join('\n');
@@ -629,9 +651,8 @@ window.__onNativeEvent = function (ev, data) {
     $('#loginMsg').textContent = data.msg || '';
     if (data.success) {
       $('#smsCode').value = '';
-      $('#pillLogin').className = 'pill ok';
-      $('#pillLogin').innerHTML = `<span class="dot"></span>已登录`;
-      toast('登录成功');
+      applySessionUI(true, data.phone || '');
+      toast('登录成功，已本机保存');
       loadWorks();
     }
   } else if (ev === 'render') {
@@ -671,6 +692,7 @@ window.__onNativeEvent = function (ev, data) {
 
 syncUI();
 draw();
+if (N && N.getSession) N.getSession();
 </script>
 </body>
 </html>

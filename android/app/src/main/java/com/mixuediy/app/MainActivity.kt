@@ -35,6 +35,13 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
+    companion object {
+        private const val PREFS_NAME = "mixue_session"
+        private const val KEY_TOKEN = "token"
+        private const val KEY_CID = "cid"
+        private const val KEY_PHONE = "phone"
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val api = MixueApi()
 
@@ -54,6 +61,7 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        restoreSession()
 
         val assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
@@ -96,6 +104,32 @@ class MainActivity : AppCompatActivity() {
         webView.destroy()
     }
 
+    private fun restoreSession() {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        api.token = prefs.getString(KEY_TOKEN, "").orEmpty()
+        api.cid = prefs.getString(KEY_CID, "").orEmpty()
+        api.phone = prefs.getString(KEY_PHONE, "").orEmpty()
+    }
+
+    private fun saveSession() {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+            .putString(KEY_TOKEN, api.token)
+            .putString(KEY_CID, api.cid)
+            .putString(KEY_PHONE, api.phone)
+            .apply()
+    }
+
+    private fun clearSession() {
+        api.token = ""
+        api.cid = ""
+        api.phone = ""
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().clear().apply()
+    }
+
+    private fun maskedPhone(p: String): String {
+        return if (p.length > 4) "*".repeat(p.length - 4) + p.takeLast(4) else p
+    }
+
     private fun emitEvent(event: String, payload: JSONObject) {
         val js = "window.__onNativeEvent && window.__onNativeEvent(${JSONObject.quote(event)}, ${payload});"
         runOnUiThread { webView.evaluateJavascript(js, null) }
@@ -107,6 +141,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     inner class NativeBridge {
+        @JavascriptInterface
+        fun getSession() {
+            val loggedIn = api.token.isNotEmpty()
+            emitEvent(
+                "session",
+                JSONObject()
+                    .put("logged_in", loggedIn)
+                    .put("phone", maskedPhone(api.phone))
+            )
+        }
+
+        @JavascriptInterface
+        fun logout() {
+            clearSession()
+            emitLog("已退出登录并清除本机保存的凭证")
+            emitEvent(
+                "session",
+                JSONObject()
+                    .put("logged_in", false)
+                    .put("phone", "")
+            )
+            emitEvent("toast", JSONObject().put("msg", "已退出登录"))
+        }
+
         @JavascriptInterface
         fun sendCode(phone: String) {
             val clean = phone.trim()
@@ -144,13 +202,14 @@ class MainActivity : AppCompatActivity() {
         fun loginVerify(phone: String, code: String) {
             scope.launch(Dispatchers.IO) {
                 val (ok, msg) = api.loginWithSms(phone.trim(), code.trim())
-                emitLog(msg)
+                if (ok) saveSession()
+                emitLog(if (ok) "登录成功（凭证已持久化保存到本机私密存储）" else msg)
                 emitEvent(
                     "login",
                     JSONObject()
                         .put("success", ok)
-                        .put("msg", msg)
-                        .put("phone", if (phone.length >= 4) "*******${phone.takeLast(4)}" else phone)
+                        .put("msg", if (ok) "登录成功（已本机保存，下次打开免登录）" else msg)
+                        .put("phone", maskedPhone(phone.trim()))
                 )
             }
         }
