@@ -643,17 +643,17 @@
       <section class="card">
         <div class="card-head">
           <h2 class="card-title">图片转换方案</h2>
-          <span class="muted" id="modeBadge">Atkinson 抖动</span>
+          <span class="muted" id="modeBadge">智能线稿</span>
         </div>
 
         <div class="mode-grid">
-          <button class="mode-card" id="modeAtkinson" onclick="setMode('atkinson')">
-            <div class="mc-top"><span class="mc-name">Atkinson 抖动</span><span class="tag">推荐</span></div>
-            <span class="mc-desc">高光纯净不脏底，适合插画与人像照片</span>
-          </button>
           <button class="mode-card" id="modeSketch" onclick="setMode('sketch')">
-            <div class="mc-top"><span class="mc-name">智能线稿</span><span class="tag">新方案</span></div>
-            <span class="mc-desc">自适应局部阈值 + 边缘增强，清晰无黑块</span>
+            <div class="mc-top"><span class="mc-name">智能线稿</span><span class="tag">推荐</span></div>
+            <span class="mc-desc">自适应局部阈值 + 线条加粗 + 可选漫画网点</span>
+          </button>
+          <button class="mode-card" id="modeAtkinson" onclick="setMode('atkinson')">
+            <div class="mc-top"><span class="mc-name">Atkinson 抖动</span><span class="tag">灰阶</span></div>
+            <span class="mc-desc">3×热敏点距，高光纯净，适合照片与插画</span>
           </button>
           <button class="mode-card" id="modeBinary" onclick="setMode('binary')">
             <div class="mc-top"><span class="mc-name">黑白二值</span></div>
@@ -664,6 +664,10 @@
             <span class="mc-desc">复古印刷半调网点，支持 4 种形状</span>
           </button>
         </div>
+
+        <p class="muted" style="margin:10px 0 0;padding:8px 10px;background:var(--surface-sub);border-radius:8px;line-height:1.45">
+          提示：门店热敏机实测有效精度较低，<strong>线条太细可能会打印成空白或断线</strong>，建议优先使用「智能线稿」并保持线条加粗（推荐 2px）。
+        </p>
 
         <!-- Atkinson 参数 -->
         <div class="controls-pane" id="paneAtkinson">
@@ -875,7 +879,7 @@ let logTimer = null;
 
 function defaultTone(mode) {
   return {
-    toneMode: mode || 'atkinson',
+    toneMode: mode || 'sketch',
     threshold: 170,
     binBold: 1,
     density: 6,
@@ -901,7 +905,7 @@ function defaultTone(mode) {
 let state = {
   image: null,
   imageName: null,
-  tone: defaultTone('atkinson'),
+  tone: defaultTone('sketch'),
   view: { fit: 'contain', rotate: 0, offsetX: 0, offsetY: 0, zoom: 1 },
   comparing: false,
   version: 0

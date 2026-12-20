@@ -216,16 +216,16 @@
   <section class="card">
     <div class="card-head">
       <h2 class="card-title">转换方案</h2>
-      <span class="muted" id="modeBadge">Atkinson 抖动</span>
+      <span class="muted" id="modeBadge">智能线稿</span>
     </div>
     <div class="mode-grid">
-      <button class="mode-card" id="modeAtkinson" onclick="setMode('atkinson')">
-        <div class="mc-top"><span class="mc-name">Atkinson 抖动</span><span class="tag">推荐</span></div>
-        <span class="mc-desc">3×热敏点距，高光纯白不糊黑</span>
-      </button>
       <button class="mode-card" id="modeSketch" onclick="setMode('sketch')">
-        <div class="mc-top"><span class="mc-name">智能线稿</span><span class="tag">漫画风</span></div>
+        <div class="mc-top"><span class="mc-name">智能线稿</span><span class="tag">推荐</span></div>
         <span class="mc-desc">线条加粗防断墨 + 可选点阵灰度</span>
+      </button>
+      <button class="mode-card" id="modeAtkinson" onclick="setMode('atkinson')">
+        <div class="mc-top"><span class="mc-name">Atkinson 抖动</span><span class="tag">灰阶</span></div>
+        <span class="mc-desc">3×热敏点距，高光纯白不糊黑</span>
       </button>
       <button class="mode-card" id="modeBinary" onclick="setMode('binary')">
         <div class="mc-top"><span class="mc-name">黑白二值</span></div>
@@ -236,6 +236,9 @@
         <span class="mc-desc">复古印刷半调网点</span>
       </button>
     </div>
+    <p class="muted" style="margin:10px 0 0;padding:8px 10px;background:var(--surface-sub);border-radius:8px;line-height:1.45">
+      提示：门店热敏打印精度有限，<strong>线条太细可能会打印成空白或断线</strong>，建议优先用「智能线稿」并保持线条加粗（推荐 2px）。
+    </p>
 
     <div class="controls-pane" id="paneAtkinson">
       <div class="row" style="justify-content:space-between;margin-bottom:10px">
@@ -405,7 +408,7 @@ const N = window.MixueNative;
 
 function defaultTone(mode) {
   return {
-    toneMode: mode || 'atkinson',
+    toneMode: mode || 'sketch',
     threshold: 170, binBold: 1, density: 6, pattern: 'circle',
     lo: 65, hi: 235, gamma: 0.85, sharpen: 0.60, thermalScale: 3, atkBold: 0,
     sketchRad: 15, sketchK: 0.20, edgeBoost: 0.55, sketchBold: 2,
@@ -416,7 +419,7 @@ function defaultTone(mode) {
 
 let state = {
   image: null, imageName: null,
-  tone: defaultTone('atkinson'),
+  tone: defaultTone('sketch'),
   view: { fit: 'contain', rotate: 0, offsetX: 0, offsetY: 0, zoom: 1 },
   comparing: false
 };
