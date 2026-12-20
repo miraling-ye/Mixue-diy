@@ -2,13 +2,13 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>蜜雪杯贴 DIY</title>
 <style>
   :root {
-    --bg: #f8f9fb;
+    --bg: #f6f7f9;
     --surface: #ffffff;
-    --surface-sub: #f3f4f6;
+    --surface-sub: #f2f4f7;
     --border: #eaecf0;
     --border-strong: #d5d9e2;
     --text: #111827;
@@ -21,382 +21,510 @@
     --err: #be123c;
     --err-bg: #fff1f2;
     --err-bd: #fecdd3;
-    --radius: 14px;
-    --radius-sm: 10px;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
     margin: 0;
+    padding: 0;
+    height: 100%;
+    height: 100dvh;
+    overflow: hidden;
     background: var(--bg);
     color: var(--text);
-    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Roboto", "PingFang SC", sans-serif;
+    font: 13.5px/1.45 -apple-system, BlinkMacSystemFont, "Roboto", "PingFang SC", sans-serif;
   }
   button { font-family: inherit; white-space: nowrap; cursor: pointer; }
 
-  .topbar {
-    position: sticky; top: 0; z-index: 30;
-    background: rgba(255, 255, 255, 0.94);
-    backdrop-filter: blur(12px);
-    border-bottom: 1px solid var(--border);
-    padding: 10px 14px;
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  /* 整体分屏 App 容器：上固定预览 + 下独立滚动操作面板 */
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    height: 100dvh;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
   }
-  .brand { display: flex; align-items: center; gap: 8px; }
+
+  /* 顶部精简栏 */
+  .topbar {
+    flex: 0 0 auto;
+    height: 46px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .brand { display: flex; align-items: center; gap: 7px; }
   .brand-mark {
-    width: 28px; height: 28px; border-radius: 8px;
+    width: 24px; height: 24px; border-radius: 7px;
     background: var(--ink); color: #fff;
     display: inline-flex; align-items: center; justify-content: center;
-    font-weight: 700; font-size: 13px;
+    font-weight: 700; font-size: 12px;
   }
-  .brand h1 { font-size: 15px; font-weight: 650; margin: 0; }
+  .brand h1 { font-size: 14.5px; font-weight: 650; margin: 0; }
   .pill {
-    display: inline-flex; align-items: center; gap: 5px;
-    padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 500;
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 500;
     border: 1px solid var(--border); background: var(--surface); color: var(--text-2);
   }
   .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
   .pill.ok { color: var(--ok); border-color: var(--ok-bd); background: var(--ok-bg); }
   .pill.ok .dot { background: var(--ok); }
 
-  main { max-width: 600px; margin: 0 auto; padding: 14px 12px 44px; display: flex; flex-direction: column; gap: 14px; }
-  .card {
-    background: var(--surface); border: 1px solid var(--border);
-    border-radius: var(--radius); padding: 15px;
-    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03);
+  /* 上半屏：固定预览舞台（调参时永远可见！） */
+  .stage-shell {
+    flex: 0 0 46%;
+    min-height: 220px;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    padding: 8px 12px 6px;
+    border-bottom: 1px solid var(--border);
+    transition: flex-basis 0.2s ease;
   }
-  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
-  .card-title { font-size: 14px; font-weight: 650; margin: 0; }
-  .muted { font-size: 12px; color: var(--text-3); }
-
-  .canvas-frame {
-    background: var(--surface-sub); border: 1px solid var(--border);
-    border-radius: 12px; padding: 10px;
-    display: flex; justify-content: center;
+  .stage-shell.hidden {
+    display: none;
+  }
+  .stage-shell.expanded {
+    flex: 1 1 auto;
+  }
+  .canvas-area {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
   }
   .canvas-wrap {
-    position: relative; width: 100%; max-width: 340px;
-    aspect-ratio: 900 / 1230; background: #fff;
-    border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+    height: 100%;
+    max-width: 100%;
+    aspect-ratio: 900 / 1230;
+    background: #fff;
+    border: 1px solid var(--border-strong);
+    border-radius: 9px;
+    overflow: hidden;
+    position: relative;
+    box-shadow: 0 2px 10px rgba(16, 24, 40, 0.06);
   }
-  .canvas-wrap canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .canvas-wrap canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
   .empty-overlay {
     position: absolute; inset: 0; background: #fff;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 8px; padding: 20px; text-align: center;
+    gap: 6px; padding: 14px; text-align: center;
   }
   .empty-icon {
-    width: 44px; height: 44px; border-radius: 12px;
+    width: 38px; height: 38px; border-radius: 10px;
     border: 1px dashed var(--border-strong); color: var(--text-3);
-    display: flex; align-items: center; justify-content: center; font-size: 22px;
+    display: flex; align-items: center; justify-content: center; font-size: 20px;
+  }
+  .empty-overlay strong { font-size: 13px; color: var(--text); }
+  .empty-overlay span { font-size: 11px; color: var(--text-3); }
+
+  /* 画布下方紧凑工具条 */
+  .stage-tools {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-top: 7px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .stage-tools::-webkit-scrollbar { display: none; }
+
+  /* 下半屏：独立滚动的白色工作面板 */
+  .sheet {
+    flex: 1 1 auto;
+    min-height: 0;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+  }
+  .sheet-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 12px 14px 18px;
   }
 
-  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  /* 底部 Tab 导航栏 */
+  .tabbar {
+    flex: 0 0 auto;
+    height: 50px;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .tab-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-3);
+    font-size: 12.5px;
+    font-weight: 600;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    position: relative;
+  }
+  .tab-btn.on {
+    color: var(--ink);
+  }
+  .tab-btn.on::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 24%;
+    right: 24%;
+    height: 2px;
+    background: var(--ink);
+    border-radius: 2px;
+  }
+
+  /* 控件样式 */
+  .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .muted { font-size: 11.5px; color: var(--text-3); }
   .btn {
     border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
-    border-radius: var(--radius-sm); padding: 8px 13px; font-size: 13px; font-weight: 500;
-    min-height: 36px;
+    border-radius: 8px; padding: 6px 11px; font-size: 12.5px; font-weight: 500;
   }
-  .btn.primary { background: var(--ink); color: #fff; border-color: var(--ink); font-weight: 600; }
-  .btn.sm { padding: 5px 10px; font-size: 12px; min-height: 32px; }
+  .btn.primary { background: var(--ink); color: #fff; border-color: var(--ink); font-weight: 600; padding: 9px 14px; font-size: 13.5px; }
+  .btn.xs { padding: 4px 8px; font-size: 11.5px; border-radius: 7px; }
   .btn.ghost { border-color: transparent; background: transparent; color: var(--text-2); }
   .btn.danger { color: var(--err); border-color: var(--err-bd); }
   .btn:disabled { opacity: 0.45; }
 
   .seg {
-    display: inline-flex; background: var(--surface-sub); padding: 3px;
-    border-radius: 10px; border: 1px solid var(--border); gap: 2px;
+    display: inline-flex; background: var(--surface-sub); padding: 2px;
+    border-radius: 8px; border: 1px solid var(--border); gap: 2px;
   }
   .seg button {
     border: none; background: transparent; color: var(--text-2);
-    border-radius: 7px; padding: 6px 10px; font-size: 12px; font-weight: 500;
+    border-radius: 6px; padding: 4px 8px; font-size: 11.5px; font-weight: 500;
   }
   .seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
 
-  .mode-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .mode-card {
-    text-align: left; border: 1px solid var(--border); background: var(--surface);
-    border-radius: 11px; padding: 10px 11px; display: flex; flex-direction: column; gap: 3px;
+  /* 4 模式紧凑分段条 */
+  .mode-bar {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
   }
-  .mode-card.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
-  .mode-card .mc-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-  .mode-card .mc-name { font-size: 13px; font-weight: 600; color: var(--text); }
-  .mode-card .mc-desc { font-size: 11px; color: var(--text-3); white-space: normal; line-height: 1.3; }
-  .tag {
-    font-size: 10px; padding: 1px 6px; border-radius: 999px; font-weight: 600;
-    background: var(--surface-sub); color: var(--text-2);
+  .mode-pill {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    border-radius: 9px;
+    padding: 7px 4px;
+    text-align: center;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-2);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
   }
-  .mode-card.on .tag { background: var(--ink); color: #fff; }
+  .mode-pill span.sub { font-size: 10px; font-weight: 500; color: var(--text-3); }
+  .mode-pill.on {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: #fff;
+  }
+  .mode-pill.on span.sub { color: rgba(255,255,255,0.75); }
 
-  .controls-pane { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
-  .slider { margin-top: 11px; }
+  .tip-bar {
+    margin: 9px 0 0;
+    padding: 7px 9px;
+    background: var(--surface-sub);
+    border-radius: 8px;
+    font-size: 11.5px;
+    color: var(--text-2);
+    line-height: 1.4;
+  }
+
+  .controls-pane { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+  .slider { margin-top: 9px; }
   .slider:first-child { margin-top: 0; }
-  .slider .lab { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-2); margin-bottom: 4px; }
+  .slider .lab { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-2); margin-bottom: 2px; }
   .slider .val { font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
-  input[type=range] { width: 100%; height: 22px; accent-color: var(--ink); }
+  input[type=range] { width: 100%; height: 22px; accent-color: var(--ink); margin: 0; }
 
   .field { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
   .field:first-child { margin-top: 0; }
   .field input {
-    flex: 1; min-width: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+    flex: 1; min-width: 0; border: 1px solid var(--border-strong); border-radius: 9px;
     padding: 9px 11px; font-size: 14px; background: var(--surface); color: var(--text);
   }
 
   .works-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
   .work-item {
-    border: 1px solid var(--border); border-radius: 10px; padding: 6px;
+    border: 1px solid var(--border); border-radius: 9px; padding: 6px;
     display: flex; flex-direction: column; gap: 5px;
   }
   .work-item img { width: 100%; aspect-ratio: 900 / 1230; object-fit: contain; background: var(--surface-sub); border-radius: 6px; }
   .work-item .wid { font-size: 10px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
 
-  details summary {
-    cursor: pointer; font-size: 13px; font-weight: 600;
-    display: flex; align-items: center; justify-content: space-between; list-style: none;
-  }
-  details summary::-webkit-details-marker { display: none; }
   pre.log-box {
     background: var(--surface-sub); color: var(--text-2); border: 1px solid var(--border);
-    border-radius: 10px; padding: 10px; margin: 10px 0 0;
-    font: 11px/1.55 ui-monospace, monospace; max-height: 200px; overflow: auto; white-space: pre-wrap;
+    border-radius: 9px; padding: 10px; margin: 10px 0 0;
+    font: 11px/1.55 ui-monospace, monospace; max-height: 180px; overflow: auto; white-space: pre-wrap;
   }
   .toast {
-    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
-    background: rgba(17, 24, 39, 0.92); color: #fff; padding: 9px 16px;
-    border-radius: 999px; font-size: 12.5px; z-index: 99; display: none;
+    position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%);
+    background: rgba(17, 24, 39, 0.92); color: #fff; padding: 8px 15px;
+    border-radius: 999px; font-size: 12px; z-index: 99; display: none;
   }
 </style>
 </head>
 <body>
-<header class="topbar">
-  <div class="brand">
-    <span class="brand-mark">雪</span>
-    <h1>蜜雪杯贴 DIY</h1>
-  </div>
-  <div class="row" style="gap:6px">
-    <span class="pill" id="pillLogin"><span class="dot"></span>未登录</span>
-    <button class="btn sm" onclick="openH5()">官方 H5</button>
-  </div>
-</header>
-
-<main>
-  <!-- 1. 画布预览 -->
-  <section class="card">
-    <div class="card-head" style="margin-bottom:8px">
-      <span style="font-size:12.5px;font-weight:600" id="imgName">选择相册图片</span>
-      <span class="muted" id="stageInfo">900 × 1230</span>
+<div class="app">
+  <!-- 顶部栏 -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">雪</span>
+      <h1>蜜雪杯贴 DIY</h1>
     </div>
-    <div class="canvas-frame">
+    <div class="row" style="gap:6px">
+      <span class="pill" id="pillLogin" onclick="switchTab('account')"><span class="dot"></span>未登录</span>
+      <button class="btn xs" onclick="openH5()">官方 H5</button>
+    </div>
+  </header>
+
+  <!-- 上半屏：固定预览舞台（调图时永远保持完整可见） -->
+  <section class="stage-shell" id="stageShell">
+    <div class="canvas-area">
       <div class="canvas-wrap">
         <canvas id="canvas" width="900" height="1230"></canvas>
         <label class="empty-overlay" id="emptyOverlay">
           <span class="empty-icon">+</span>
-          <strong style="font-size:14px">点击从相册选图</strong>
-          <span class="muted">单指拖动 · 双指缩放</span>
+          <strong>点击从相册选图</strong>
+          <span>单指拖动 · 双指缩放</span>
           <input type="file" id="fileInput" accept="image/*" style="display:none" onchange="pickImage(this.files[0])">
         </label>
       </div>
     </div>
-    <div class="row" style="margin-top:10px;justify-content:space-between">
+    <div class="stage-tools">
       <div class="seg">
         <button id="fitContain" onclick="setFit('contain')">完整</button>
         <button id="fitCover" onclick="setFit('cover')">填满</button>
       </div>
-      <div class="row" style="gap:6px">
-        <button class="btn sm" onclick="rotate()">旋转</button>
-        <button class="btn sm" onclick="resetView()">居中</button>
-        <button class="btn sm"
+      <div class="row" style="gap:5px;flex-wrap:nowrap">
+        <button class="btn xs" onclick="rotate()">旋转</button>
+        <button class="btn xs" onclick="resetView()">居中</button>
+        <button class="btn xs"
                 onpointerdown="setCompare(true)" onpointerup="setCompare(false)"
-                onpointerleave="setCompare(false)" onpointercancel="setCompare(false)">原图</button>
-        <button class="btn sm" onclick="$('#fileInput').click()">换图</button>
+                onpointerleave="setCompare(false)" onpointercancel="setCompare(false)">按住看原图</button>
+        <button class="btn xs" id="expandBtn" onclick="toggleExpand()">大图</button>
+        <button class="btn xs" onclick="$('#fileInput').click()">换图</button>
       </div>
     </div>
   </section>
 
-  <!-- 2. 转换方案 -->
-  <section class="card">
-    <div class="card-head">
-      <h2 class="card-title">转换方案</h2>
-      <span class="muted" id="modeBadge">智能线稿</span>
-    </div>
-    <div class="mode-grid">
-      <button class="mode-card" id="modeSketch" onclick="setMode('sketch')">
-        <div class="mc-top"><span class="mc-name">智能线稿</span><span class="tag">推荐</span></div>
-        <span class="mc-desc">线条加粗防断墨 + 可选点阵灰度</span>
-      </button>
-      <button class="mode-card" id="modeAtkinson" onclick="setMode('atkinson')">
-        <div class="mc-top"><span class="mc-name">Atkinson 抖动</span><span class="tag">灰阶</span></div>
-        <span class="mc-desc">3×热敏点距，高光纯白不糊黑</span>
-      </button>
-      <button class="mode-card" id="modeBinary" onclick="setMode('binary')">
-        <div class="mc-top"><span class="mc-name">黑白二值</span></div>
-        <span class="mc-desc">经典阈值 + 线条加粗</span>
-      </button>
-      <button class="mode-card" id="modeDots" onclick="setMode('dots')">
-        <div class="mc-top"><span class="mc-name">黑白点阵</span></div>
-        <span class="mc-desc">复古印刷半调网点</span>
-      </button>
-    </div>
-    <p class="muted" style="margin:10px 0 0;padding:8px 10px;background:var(--surface-sub);border-radius:8px;line-height:1.45">
-      提示：门店热敏打印精度有限，<strong>线条太细可能会打印成空白或断线</strong>，建议优先用「智能线稿」并保持线条加粗（推荐 2px）。
-    </p>
-
-    <div class="controls-pane" id="paneAtkinson">
-      <div class="row" style="justify-content:space-between;margin-bottom:10px">
-        <span class="muted">热敏点距</span>
-        <div class="seg">
-          <button data-tscale="3" onclick="setThermalScale(3)">3× 推荐</button>
-          <button data-tscale="2" onclick="setThermalScale(2)">2× 细腻</button>
-          <button data-tscale="1" onclick="setThermalScale(1)">1× 原始</button>
+  <!-- 下半屏：独立滚动面板 -->
+  <section class="sheet" id="sheetShell">
+    <div class="sheet-body">
+      <!-- Tab 1: 调图 -->
+      <div id="tabEdit">
+        <div class="mode-bar">
+          <button class="mode-pill" id="modeSketch" onclick="setMode('sketch')">
+            智能线稿<span class="sub">推荐</span>
+          </button>
+          <button class="mode-pill" id="modeAtkinson" onclick="setMode('atkinson')">
+            Atkinson<span class="sub">3×灰阶</span>
+          </button>
+          <button class="mode-pill" id="modeBinary" onclick="setMode('binary')">
+            黑白二值<span class="sub">阈值</span>
+          </button>
+          <button class="mode-pill" id="modeDots" onclick="setMode('dots')">
+            黑白点阵<span class="sub">网点</span>
+          </button>
         </div>
-      </div>
-      <div class="slider">
-        <div class="lab"><span>线条加粗</span><span class="val" id="atkBoldVal">0 px</span></div>
-        <input type="range" id="atkBold" min="0" max="3" step="1" value="0" oninput="onTone()">
-      </div>
-      <div class="slider">
-        <div class="lab"><span>高光白点</span><span class="val" id="hiVal">235</span></div>
-        <input type="range" id="atkHi" min="160" max="255" step="1" value="235" oninput="onTone()">
-      </div>
-      <div class="slider">
-        <div class="lab"><span>暗部黑点</span><span class="val" id="loVal">65</span></div>
-        <input type="range" id="atkLo" min="0" max="160" step="1" value="65" oninput="onTone()">
-      </div>
-      <div class="slider">
-        <div class="lab"><span>轮廓锐化</span><span class="val" id="sharpVal">0.60</span></div>
-        <input type="range" id="atkSharp" min="0" max="1.5" step="0.05" value="0.60" oninput="onTone()">
-      </div>
-      <div class="slider">
-        <div class="lab"><span>中间调亮度 (Gamma)</span><span class="val" id="gammaVal">0.85</span></div>
-        <input type="range" id="atkGamma" min="0.55" max="1.5" step="0.05" value="0.85" oninput="onTone()">
-      </div>
-    </div>
 
-    <div class="controls-pane" id="paneSketch" style="display:none">
-      <div class="slider">
-        <div class="lab"><span>线条加粗（热敏推荐 2px）</span><span class="val" id="skBoldVal">2 px</span></div>
-        <input type="range" id="skBold" min="0" max="3" step="1" value="2" oninput="onTone()">
-      </div>
-      <div class="slider">
-        <div class="lab"><span>局部窗口半径</span><span class="val" id="skRadVal">15</span></div>
-        <input type="range" id="skRad" min="5" max="35" step="1" value="15" oninput="onTone()">
-      </div>
-      <div class="slider">
-        <div class="lab"><span>线条灵敏度</span><span class="val" id="skKVal">0.20</span></div>
-        <input type="range" id="skK" min="0.05" max="0.50" step="0.01" value="0.20" oninput="onTone()">
-      </div>
-      <div class="slider">
-        <div class="lab"><span>Sobel 边缘增强</span><span class="val" id="skEdgeVal">0.55</span></div>
-        <input type="range" id="skEdge" min="0" max="1.2" step="0.05" value="0.55" oninput="onTone()">
-      </div>
-      <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
-        <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600">
-          <input type="checkbox" id="skToneChk" onchange="onTone()">
-          线稿内叠加点阵灰度（漫画网点风）
-        </label>
-        <div id="skToneBox" style="display:none;margin-top:10px">
+        <p class="tip-bar">
+          提示：门店热敏精度有限，<strong>线条太细可能会打印成空白或断线</strong>，建议用「智能线稿」并保持线条加粗（推荐 2px）。
+        </p>
+
+        <!-- 智能线稿参数 -->
+        <div class="controls-pane" id="paneSketch">
           <div class="slider">
-            <div class="lab"><span>灰阶网点范围</span><span class="val" id="skCutVal">195</span></div>
-            <input type="range" id="skCut" min="120" max="240" step="5" value="195" oninput="onTone()">
+            <div class="lab"><span>线条加粗（推荐 2px）</span><span class="val" id="skBoldVal">2 px</span></div>
+            <input type="range" id="skBold" min="0" max="3" step="1" value="2" oninput="onTone()">
           </div>
           <div class="slider">
-            <div class="lab"><span>网点大小</span><span class="val" id="skDotVal">9 px</span></div>
-            <input type="range" id="skDot" min="4" max="18" step="1" value="9" oninput="onTone()">
+            <div class="lab"><span>局部窗口半径</span><span class="val" id="skRadVal">15</span></div>
+            <input type="range" id="skRad" min="5" max="35" step="1" value="15" oninput="onTone()">
           </div>
-          <div class="row" style="margin-top:8px;justify-content:space-between">
-            <span class="muted">网点形状</span>
-            <div class="seg">
-              <button data-skpat="circle" onclick="setSketchDotPat('circle')">圆形</button>
-              <button data-skpat="diamond" onclick="setSketchDotPat('diamond')">菱形</button>
-              <button data-skpat="cross" onclick="setSketchDotPat('cross')">十字</button>
-              <button data-skpat="grid" onclick="setSketchDotPat('grid')">网格</button>
+          <div class="slider">
+            <div class="lab"><span>线条灵敏度</span><span class="val" id="skKVal">0.20</span></div>
+            <input type="range" id="skK" min="0.05" max="0.50" step="0.01" value="0.20" oninput="onTone()">
+          </div>
+          <div class="slider">
+            <div class="lab"><span>Sobel 边缘增强</span><span class="val" id="skEdgeVal">0.55</span></div>
+            <input type="range" id="skEdge" min="0" max="1.2" step="0.05" value="0.55" oninput="onTone()">
+          </div>
+          <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600">
+              <input type="checkbox" id="skToneChk" onchange="onTone()">
+              线稿内叠加点阵灰度（漫画网点风）
+            </label>
+            <div id="skToneBox" style="display:none;margin-top:8px">
+              <div class="slider">
+                <div class="lab"><span>灰阶网点范围</span><span class="val" id="skCutVal">195</span></div>
+                <input type="range" id="skCut" min="120" max="240" step="5" value="195" oninput="onTone()">
+              </div>
+              <div class="slider">
+                <div class="lab"><span>网点大小（推荐 9px）</span><span class="val" id="skDotVal">9 px</span></div>
+                <input type="range" id="skDot" min="4" max="18" step="1" value="9" oninput="onTone()">
+              </div>
+              <div class="row" style="margin-top:8px;justify-content:space-between">
+                <span class="muted">网点形状</span>
+                <div class="seg">
+                  <button data-skpat="circle" onclick="setSketchDotPat('circle')">圆形</button>
+                  <button data-skpat="diamond" onclick="setSketchDotPat('diamond')">菱形</button>
+                  <button data-skpat="cross" onclick="setSketchDotPat('cross')">十字</button>
+                  <button data-skpat="grid" onclick="setSketchDotPat('grid')">网格</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </div>
 
-    <div class="controls-pane" id="paneBasic" style="display:none">
-      <div class="slider">
-        <div class="lab"><span>明暗分界</span><span class="val" id="thrVal">170</span></div>
-        <input type="range" id="thr" min="60" max="220" step="5" value="170" oninput="onTone()">
-      </div>
-      <div class="slider" id="binBoldBox">
-        <div class="lab"><span>线条加粗</span><span class="val" id="binBoldVal">1 px</span></div>
-        <input type="range" id="binBold" min="0" max="3" step="1" value="1" oninput="onTone()">
-      </div>
-      <div id="dotsBox" style="display:none;margin-top:10px">
-        <div class="slider">
-          <div class="lab"><span>网点大小</span><span class="val" id="denVal">6</span></div>
-          <input type="range" id="den" min="2" max="24" step="1" value="6" oninput="onTone()">
-        </div>
-        <div class="row" style="margin-top:8px;justify-content:space-between">
-          <span class="muted">网点形状</span>
-          <div class="seg">
-            <button data-pat="circle" onclick="setPattern('circle')">圆形</button>
-            <button data-pat="diamond" onclick="setPattern('diamond')">菱形</button>
-            <button data-pat="cross" onclick="setPattern('cross')">十字</button>
-            <button data-pat="grid" onclick="setPattern('grid')">网格</button>
+        <!-- Atkinson 参数 -->
+        <div class="controls-pane" id="paneAtkinson" style="display:none">
+          <div class="row" style="justify-content:space-between;margin-bottom:8px">
+            <span class="muted">热敏点距</span>
+            <div class="seg">
+              <button data-tscale="3" onclick="setThermalScale(3)">3× 推荐</button>
+              <button data-tscale="2" onclick="setThermalScale(2)">2× 细腻</button>
+              <button data-tscale="1" onclick="setThermalScale(1)">1× 原始</button>
+            </div>
+          </div>
+          <div class="slider">
+            <div class="lab"><span>线条加粗</span><span class="val" id="atkBoldVal">0 px</span></div>
+            <input type="range" id="atkBold" min="0" max="3" step="1" value="0" oninput="onTone()">
+          </div>
+          <div class="slider">
+            <div class="lab"><span>高光白点</span><span class="val" id="hiVal">235</span></div>
+            <input type="range" id="atkHi" min="160" max="255" step="1" value="235" oninput="onTone()">
+          </div>
+          <div class="slider">
+            <div class="lab"><span>暗部黑点</span><span class="val" id="loVal">65</span></div>
+            <input type="range" id="atkLo" min="0" max="160" step="1" value="65" oninput="onTone()">
+          </div>
+          <div class="slider">
+            <div class="lab"><span>轮廓锐化</span><span class="val" id="sharpVal">0.60</span></div>
+            <input type="range" id="atkSharp" min="0" max="1.5" step="0.05" value="0.60" oninput="onTone()">
+          </div>
+          <div class="slider">
+            <div class="lab"><span>中间调亮度 (Gamma)</span><span class="val" id="gammaVal">0.85</span></div>
+            <input type="range" id="atkGamma" min="0.55" max="1.5" step="0.05" value="0.85" oninput="onTone()">
           </div>
         </div>
+
+        <!-- 黑白二值 & 点阵参数 -->
+        <div class="controls-pane" id="paneBasic" style="display:none">
+          <div class="slider">
+            <div class="lab"><span>明暗分界</span><span class="val" id="thrVal">170</span></div>
+            <input type="range" id="thr" min="60" max="220" step="5" value="170" oninput="onTone()">
+          </div>
+          <div class="slider" id="binBoldBox">
+            <div class="lab"><span>线条加粗</span><span class="val" id="binBoldVal">1 px</span></div>
+            <input type="range" id="binBold" min="0" max="3" step="1" value="1" oninput="onTone()">
+          </div>
+          <div id="dotsBox" style="display:none;margin-top:8px">
+            <div class="slider">
+              <div class="lab"><span>网点大小</span><span class="val" id="denVal">6</span></div>
+              <input type="range" id="den" min="2" max="24" step="1" value="6" oninput="onTone()">
+            </div>
+            <div class="row" style="margin-top:8px;justify-content:space-between">
+              <span class="muted">网点形状</span>
+              <div class="seg">
+                <button data-pat="circle" onclick="setPattern('circle')">圆形</button>
+                <button data-pat="diamond" onclick="setPattern('diamond')">菱形</button>
+                <button data-pat="cross" onclick="setPattern('cross')">十字</button>
+                <button data-pat="grid" onclick="setPattern('grid')">网格</button>
+              </div>
+            </div>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn xs" onclick="autoTone()">大津法自动阈值</button>
+          </div>
+        </div>
+
+        <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);justify-content:space-between">
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-2)">
+            <input type="checkbox" id="invertChk" onchange="onInvert()"> 反色
+          </label>
+          <button class="btn xs ghost" onclick="resetTone()">恢复默认参数</button>
+        </div>
       </div>
-      <div class="row" style="margin-top:10px">
-        <button class="btn sm" onclick="autoTone()">大津法自动阈值</button>
+
+      <!-- Tab 2: 导出与上传 -->
+      <div id="tabExport" style="display:none">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px">
+          <strong style="font-size:14px">导出与上传</strong>
+          <span class="muted" id="upHint">900×1230 · 1-bit · 203 DPI</span>
+        </div>
+        <div class="row">
+          <button class="btn primary" id="upBtn" style="flex:1" onclick="uploadNow(false)">上传到蜜雪账号</button>
+          <button class="btn" onclick="saveGallery()">存到相册</button>
+        </div>
+        <p class="tip-bar" style="margin-top:10px">
+          上传后自动完成 5 层 SHA-256 校验并进入「我的杯贴」，点右上角「官方 H5」即可选用。
+        </p>
+        <pre class="log-box" id="log">（尚无执行日志）</pre>
+      </div>
+
+      <!-- Tab 3: 账号与作品（自动隐藏上方预览避免键盘遮挡） -->
+      <div id="tabAccount" style="display:none">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px">
+          <strong style="font-size:14px">蜜雪账号</strong>
+          <div class="row" style="gap:6px">
+            <span class="muted">凭证本机持久保存</span>
+            <button class="btn xs ghost" id="logoutBtn" style="display:none;color:var(--err)" onclick="doLogout()">退出登录</button>
+          </div>
+        </div>
+        <div class="field">
+          <input type="tel" id="phone" inputmode="numeric" maxlength="11" placeholder="11 位手机号">
+          <button class="btn" id="sendCodeBtn" onclick="sendCode()">发验证码</button>
+        </div>
+        <div class="field">
+          <input type="tel" id="smsCode" inputmode="numeric" maxlength="6" placeholder="6 位短信码">
+          <button class="btn primary" style="padding:8px 14px" id="loginBtn" onclick="doLogin()">登录</button>
+        </div>
+        <p class="muted" id="loginMsg" style="margin:8px 0 0">点「发验证码」会弹出官方滑块，请手动拖动通过。</p>
+
+        <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">
+          <div class="row" style="justify-content:space-between">
+            <strong style="font-size:13.5px">我的账号作品</strong>
+            <button class="btn xs" onclick="loadWorks()">刷新列表</button>
+          </div>
+          <div class="works-grid" id="worksGrid"><span class="muted">登录后可管理作品</span></div>
+        </div>
       </div>
     </div>
-
-    <div class="row" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);justify-content:space-between">
-      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-2)">
-        <input type="checkbox" id="invertChk" onchange="onInvert()"> 反色
-      </label>
-      <button class="btn sm ghost" onclick="resetTone()">恢复默认</button>
-    </div>
   </section>
 
-  <!-- 3. 上传与保存 -->
-  <section class="card">
-    <div class="card-head">
-      <h2 class="card-title">导出与上传</h2>
-      <span class="muted" id="upHint">就绪</span>
-    </div>
-    <div class="row">
-      <button class="btn primary" id="upBtn" style="flex:1" onclick="uploadNow(false)">上传到蜜雪账号</button>
-      <button class="btn" onclick="saveGallery()">存到相册</button>
-    </div>
-  </section>
-
-  <!-- 4. 账号登录 & 作品 -->
-  <section class="card">
-    <div class="card-head">
-      <h2 class="card-title">蜜雪账号</h2>
-      <div class="row" style="gap:6px">
-        <span class="muted" id="accountMeta">凭证本机持久保存</span>
-        <button class="btn sm ghost" id="logoutBtn" style="display:none;color:var(--err)" onclick="doLogout()">退出登录</button>
-      </div>
-    </div>
-    <div class="field">
-      <input type="tel" id="phone" inputmode="numeric" maxlength="11" placeholder="11 位手机号">
-      <button class="btn" id="sendCodeBtn" onclick="sendCode()">发验证码</button>
-    </div>
-    <div class="field">
-      <input type="tel" id="smsCode" inputmode="numeric" maxlength="6" placeholder="6 位短信码">
-      <button class="btn primary" id="loginBtn" onclick="doLogin()">登录</button>
-    </div>
-    <p class="muted" id="loginMsg" style="margin:8px 0 0">点「发验证码」会弹出官方滑块，请手动拖动通过。</p>
-
-    <details id="worksDetails" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
-      <summary onclick="setTimeout(loadWorks, 50)">我的账号作品</summary>
-      <div class="works-grid" id="worksGrid"></div>
-    </details>
-  </section>
-
-  <!-- 5. 日志 -->
-  <section class="card">
-    <details id="logDetails">
-      <summary>运行日志</summary>
-      <pre class="log-box" id="log">（尚无日志）</pre>
-    </details>
-  </section>
-</main>
+  <!-- 底部 Tab 切换栏 -->
+  <nav class="tabbar">
+    <button class="tab-btn on" id="navEdit" onclick="switchTab('edit')">调图预览</button>
+    <button class="tab-btn" id="navExport" onclick="switchTab('export')">上传 / 保存</button>
+    <button class="tab-btn" id="navAccount" onclick="switchTab('account')">账号 / 作品</button>
+  </nav>
+</div>
 
 <div class="toast" id="toast"></div>
 
@@ -421,9 +549,11 @@ let state = {
   image: null, imageName: null,
   tone: defaultTone('sketch'),
   view: { fit: 'contain', rotate: 0, offsetX: 0, offsetY: 0, zoom: 1 },
-  comparing: false
+  comparing: false,
+  tab: 'edit',
+  expanded: false
 };
-let pendingAction = null; // 'upload' | 'upload_clean' | 'gallery'
+let pendingAction = null;
 let logs = [];
 
 function toast(msg) {
@@ -433,11 +563,32 @@ function toast(msg) {
   toast._t = setTimeout(() => el.style.display = 'none', 2200);
 }
 
-const MODE_LABELS = { atkinson: 'Atkinson 抖动', sketch: '智能线稿', binary: '黑白二值', dots: '黑白点阵' };
+function switchTab(tab) {
+  state.tab = tab;
+  state.expanded = false;
+  $('#tabEdit').style.display = tab === 'edit' ? 'block' : 'none';
+  $('#tabExport').style.display = tab === 'export' ? 'block' : 'none';
+  $('#tabAccount').style.display = tab === 'account' ? 'block' : 'none';
+  $('#navEdit').classList.toggle('on', tab === 'edit');
+  $('#navExport').classList.toggle('on', tab === 'export');
+  $('#navAccount').classList.toggle('on', tab === 'account');
+  // 账号页隐藏上方预览，给输入法和作品列表留足空间；调图/上传页保持固定预览
+  $('#stageShell').classList.toggle('hidden', tab === 'account');
+  $('#stageShell').classList.remove('expanded');
+  $('#sheetShell').style.display = 'flex';
+  $('#expandBtn').textContent = '大图';
+  if (tab === 'account') loadWorks();
+}
+
+function toggleExpand() {
+  state.expanded = !state.expanded;
+  $('#stageShell').classList.toggle('expanded', state.expanded);
+  $('#sheetShell').style.display = state.expanded ? 'none' : 'flex';
+  $('#expandBtn').textContent = state.expanded ? '收起' : '大图';
+}
 
 function syncUI() {
   const t = state.tone;
-  $('#modeBadge').textContent = MODE_LABELS[t.toneMode] || t.toneMode;
   ['Atkinson', 'Sketch', 'Binary', 'Dots'].forEach(k => $('#mode' + k).classList.toggle('on', t.toneMode === k.toLowerCase()));
   $('#paneAtkinson').style.display = t.toneMode === 'atkinson' ? 'block' : 'none';
   $('#paneSketch').style.display = t.toneMode === 'sketch' ? 'block' : 'none';
@@ -490,7 +641,6 @@ function pickImage(file) {
   E.importImage(file).then(img => {
     state.image = img; state.imageName = file.name || '相册图片';
     state.view = { fit: state.view.fit, rotate: 0, offsetX: 0, offsetY: 0, zoom: 1 };
-    $('#imgName').textContent = state.imageName;
     const t = E.autoThreshold(img, state.view);
     if (t !== undefined) state.tone.threshold = E.snapBinaryThreshold(t);
     syncUI(); draw();
@@ -586,7 +736,6 @@ function exportCanvasBase64() {
 function uploadNow(cleanup) {
   if (!state.image) { toast('请先选择图片'); return; }
   if (!N) { toast('请在 Android App 中使用'); return; }
-  $('#logDetails').open = true;
   $('#upBtn').disabled = true;
   $('#upHint').textContent = '正在编码 1-bit PNG…';
   pendingAction = cleanup ? 'upload_clean' : 'upload';
@@ -631,7 +780,7 @@ function applySessionUI(loggedIn, phone) {
     $('#pillLogin').className = 'pill';
     $('#pillLogin').innerHTML = `<span class="dot"></span>未登录`;
     $('#logoutBtn').style.display = 'none';
-    $('#worksGrid').innerHTML = '';
+    $('#worksGrid').innerHTML = '<span class="muted">登录后可管理作品</span>';
     $('#loginMsg').textContent = '点「发验证码」会弹出官方滑块，请手动拖动通过。';
   }
 }
@@ -685,7 +834,7 @@ window.__onNativeEvent = function (ev, data) {
       <div class="work-item">
         <img src="${w.imageUrl}" loading="lazy">
         <span class="wid">${w.id}</span>
-        <button class="btn sm danger" onclick="deleteWork('${w.id}')">删除</button>
+        <button class="btn xs danger" onclick="deleteWork('${w.id}')">删除</button>
       </div>
     `).join('') || '<span class="muted">暂无作品</span>';
   } else if (ev === 'toast') {
