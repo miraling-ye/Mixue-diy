@@ -1112,6 +1112,70 @@ func BlueNoiseMask(luma []float64, w, h, scale int, level string, lo, hi, gamma,
 	return smallMask
 }
 
+// fastBlurWide applies an O(1) 2-pass separable tent blur (box * box) for wide sigmas (>= 2.4).
+func fastBlurWide(src []float64, w, h int, sigma float64) []float64 {
+	r := int(math.Round(sigma * 1.22))
+	if r < 1 {
+		r = 1
+	}
+	n := w * h
+	tmp := make([]float64, n)
+	out := make([]float64, n)
+	inv := 1.0 / float64(2*r+1)
+	for pass := 0; pass < 2; pass++ {
+		inp := src
+		if pass == 1 {
+			inp = out
+		}
+		for y := 0; y < h; y++ {
+			row := y * w
+			sum := inp[row] * float64(r+1)
+			for ix := 1; ix <= r; ix++ {
+				px := ix
+				if px >= w {
+					px = w - 1
+				}
+				sum += inp[row+px]
+			}
+			for x := 0; x < w; x++ {
+				tmp[row+x] = sum * inv
+				addX := x + r + 1
+				if addX >= w {
+					addX = w - 1
+				}
+				subX := x - r
+				if subX < 0 {
+					subX = 0
+				}
+				sum += inp[row+addX] - inp[row+subX]
+			}
+		}
+		for x2 := 0; x2 < w; x2++ {
+			sumY := tmp[x2] * float64(r+1)
+			for iy := 1; iy <= r; iy++ {
+				py := iy
+				if py >= h {
+					py = h - 1
+				}
+				sumY += tmp[py*w+x2]
+			}
+			for y2 := 0; y2 < h; y2++ {
+				out[y2*w+x2] = sumY * inv
+				addY := y2 + r + 1
+				if addY >= h {
+					addY = h - 1
+				}
+				subY := y2 - r
+				if subY < 0 {
+					subY = 0
+				}
+				sumY += tmp[addY*w+x2] - tmp[subY*w+x2]
+			}
+		}
+	}
+	return out
+}
+
 func clampFloat(v, lo, hi float64) float64 {
 	if v < lo {
 		return lo
@@ -1350,8 +1414,8 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 
 	lsFine := gaussianBlurSep(luma, w, h, 1.0)
 	lMid := gaussianBlurSep(luma, w, h, 1.8)
-	lDesc := gaussianBlurSep(luma, w, h, 3.0)
-	lAmb := gaussianBlurSep(luma, w, h, 7.5)
+	lDesc := fastBlurWide(luma, w, h, 3.0)
+	lAmb := fastBlurWide(luma, w, h, 7.5)
 	cas := gaussianBlurSep(ca, w, h, 1.15)
 	cbs := gaussianBlurSep(cb, w, h, 1.15)
 
@@ -1372,10 +1436,10 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 			lJxx[i], lJyy[i], lJxy[i] = dx*dx, dy*dy, dx*dy
 		}
 	}
-	texFrac := gaussianBlurSep(tex, w, h, 5.0)
-	isoJxx := gaussianBlurSep(lJxx, w, h, 4.2)
-	isoJyy := gaussianBlurSep(lJyy, w, h, 4.2)
-	isoJxy := gaussianBlurSep(lJxy, w, h, 4.2)
+	texFrac := fastBlurWide(tex, w, h, 5.0)
+	isoJxx := fastBlurWide(lJxx, w, h, 4.2)
+	isoJyy := fastBlurWide(lJyy, w, h, 4.2)
+	isoJxy := fastBlurWide(lJxy, w, h, 4.2)
 
 	htRaw := make([]float64, n)
 	for i := 0; i < n; i++ {
@@ -1385,7 +1449,7 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 		grayGate := clampFloat((242.0-lDesc[i])/14.0, 0.0, 1.0) * clampFloat((lDesc[i]-82.0)/22.0, 0.0, 1.0)
 		htRaw[i] = clampFloat((texFrac[i]-0.40)/0.18, 0.0, 1.0) * grayGate * isoGate
 	}
-	htW := gaussianBlurSep(htRaw, w, h, 3.0)
+	htW := fastBlurWide(htRaw, w, h, 3.0)
 
 	ls := make([]float64, n)
 	for i := 0; i < n; i++ {
@@ -1418,9 +1482,9 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 	sxy := gaussianBlurSep(jxy, w, h, 1.95)
 	syy := gaussianBlurSep(jyy, w, h, 1.95)
 
-	mxx := gaussianBlurSep(jxx, w, h, 5.5)
-	mxy := gaussianBlurSep(jxy, w, h, 5.5)
-	myy := gaussianBlurSep(jyy, w, h, 5.5)
+	mxx := fastBlurWide(jxx, w, h, 5.5)
+	mxy := fastBlurWide(jxy, w, h, 5.5)
+	myy := fastBlurWide(jyy, w, h, 5.5)
 
 	cohFine := make([]float32, n)
 	macroCoh := make([]float32, n)
@@ -1740,7 +1804,13 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 		}
 	}
 
-	// 6. Edge Tangent Flow (ETF) Streamline Integration (±5px curved walk)
+	// 6. Edge Tangent Flow (ETF) Streamline Integration (±5px curved walk, skipping empty space)
+	rawAny := make([]float64, n)
+	for i := 0; i < n; i++ {
+		rawAny[i] = rawRidge[i] + rawStep[i]
+	}
+	nearActive := morphMax(rawAny, w, h, 5)
+
 	flowRidge := make([]float64, n)
 	flowStep := make([]float64, n)
 	tWeights := [6]float64{1.0, 0.92, 0.76, 0.56, 0.36, 0.20}
@@ -1749,7 +1819,7 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 		row := y * w
 		for x := 8; x < w-8; x++ {
 			i := row + x
-			if isPadSeam(x, y) || deepSolid[i] {
+			if nearActive[i] <= 0.2 || isPadSeam(x, y) || deepSolid[i] {
 				continue
 			}
 			accR := rawRidge[i] * tWeights[0]
@@ -1789,6 +1859,9 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 		row := y * w
 		for x := 8; x < w-8; x++ {
 			i := row + x
+			if nearActive[i] <= 0.2 {
+				continue
+			}
 			fx, fy := float64(x), float64(y)
 			nx, ny := float64(nxArr[i]), float64(nyArr[i])
 
