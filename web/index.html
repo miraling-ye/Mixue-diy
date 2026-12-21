@@ -647,9 +647,17 @@
         </div>
 
         <div class="mode-grid">
+          <button class="mode-card" id="modeXdog" onclick="setMode('xdog')">
+            <div class="mc-top"><span class="mc-name">XDoG 漫画精修</span><span class="tag">新·推荐</span></div>
+            <span class="mc-desc">丝滑高斯轮廓 + 实黑暗部，无光晕零灰底</span>
+          </button>
           <button class="mode-card" id="modeSketch" onclick="setMode('sketch')">
             <div class="mc-top"><span class="mc-name">智能线稿</span><span class="tag">推荐</span></div>
             <span class="mc-desc">自适应局部阈值 + 线条加粗 + 可选漫画网点</span>
+          </button>
+          <button class="mode-card" id="modeBluenoise" onclick="setMode('bluenoise')">
+            <div class="mc-top"><span class="mc-name">蓝噪声热敏</span><span class="tag">新·照片</span></div>
+            <span class="mc-desc">胶片感蓝噪声网点 + 边缘锁定，无网格纹</span>
           </button>
           <button class="mode-card" id="modeAtkinson" onclick="setMode('atkinson')">
             <div class="mc-top"><span class="mc-name">Atkinson 抖动</span><span class="tag">灰阶</span></div>
@@ -666,8 +674,71 @@
         </div>
 
         <p class="muted" style="margin:10px 0 0;padding:8px 10px;background:var(--surface-sub);border-radius:8px;line-height:1.45">
-          提示：门店热敏机实测有效精度较低，<strong>线条太细可能会打印成空白或断线</strong>，建议优先使用「智能线稿」并保持线条加粗（推荐 2px）。
+          提示：门店热敏机实测有效精度较低，<strong>线条太细可能会打印成空白或断线</strong>，建议优先使用「XDoG 漫画精修」或「智能线稿」并保持线条加粗。
         </p>
+
+        <!-- XDoG 漫画精修参数 -->
+        <div class="controls-pane" id="paneXdog" style="display:none">
+          <div class="slider">
+            <div class="lab"><span>线条加粗（防热敏断线）</span><span class="val" id="xdBoldVal">1 px</span></div>
+            <input type="range" id="xdBold" min="0" max="3" step="1" value="1" oninput="onTone()">
+            <div class="ends"><span>精细</span><span>粗实不断线</span></div>
+          </div>
+          <div class="slider">
+            <div class="lab"><span>轮廓灵敏度（越大细节越多）</span><span class="val" id="xdEpsVal">92</span></div>
+            <input type="range" id="xdEps" min="78" max="98" step="1" value="92" oninput="onTone()">
+            <div class="ends"><span>极简主线</span><span>丰富细节</span></div>
+          </div>
+          <div class="slider">
+            <div class="lab"><span>笔触粗细（Sigma）</span><span class="val" id="xdSigVal">1.25</span></div>
+            <input type="range" id="xdSig" min="0.6" max="2.4" step="0.05" value="1.25" oninput="onTone()">
+            <div class="ends"><span>细笔</span><span>粗墨笔</span></div>
+          </div>
+          <div class="slider">
+            <div class="lab"><span>实黑暗部保留（眼睛/黑饰品不空心）</span><span class="val" id="xdDarkVal">52</span></div>
+            <input type="range" id="xdDark" min="0" max="130" step="2" value="52" oninput="onTone()">
+            <div class="ends"><span>纯空心线稿</span><span>实黑填充</span></div>
+          </div>
+          <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;cursor:pointer;user-select:none">
+              <input type="checkbox" id="xdToneChk" onchange="onTone()">
+              叠加漫画点阵灰度（复用网点参数）
+            </label>
+          </div>
+        </div>
+
+        <!-- 蓝噪声热敏参数 -->
+        <div class="controls-pane" id="paneBluenoise" style="display:none">
+          <div class="row" style="justify-content:space-between;margin-bottom:12px">
+            <span class="muted">热敏点距（防糊黑块）</span>
+            <div class="seg">
+              <button data-bnscale="3" onclick="setBnScale(3)">3× 热敏推荐</button>
+              <button data-bnscale="2" onclick="setBnScale(2)">2× 细腻</button>
+              <button data-bnscale="1" onclick="setBnScale(1)">1× 原始</button>
+            </div>
+          </div>
+          <div class="slider">
+            <div class="lab"><span>边缘轮廓锁定</span><span class="val" id="bnEdgeVal">0.45</span></div>
+            <input type="range" id="bnEdge" min="0" max="1.2" step="0.05" value="0.45" oninput="onTone()">
+            <div class="ends"><span>纯胶片颗粒</span><span>轮廓清晰加黑</span></div>
+          </div>
+          <div class="slider">
+            <div class="lab"><span>高光白点（越小背景越纯白）</span><span class="val" id="bnHiVal">218</span></div>
+            <input type="range" id="bnHi" min="150" max="255" step="1" value="218" oninput="onTone()">
+          </div>
+          <div class="slider">
+            <div class="lab"><span>暗部黑点</span><span class="val" id="bnLoVal">55</span></div>
+            <input type="range" id="bnLo" min="0" max="150" step="1" value="55" oninput="onTone()">
+          </div>
+          <div class="slider">
+            <div class="lab"><span>中间调防糊（Gamma）</span><span class="val" id="bnGammaVal">0.85</span></div>
+            <input type="range" id="bnGamma" min="0.55" max="1.4" step="0.05" value="0.85" oninput="onTone()">
+          </div>
+          <div class="slider">
+            <div class="lab"><span>线条加粗</span><span class="val" id="bnBoldVal">0 px</span></div>
+            <input type="range" id="bnBold" min="0" max="2" step="1" value="0" oninput="onTone()">
+          </div>
+        </div>
 
         <!-- Atkinson 参数 -->
         <div class="controls-pane" id="paneAtkinson">
@@ -879,7 +950,7 @@ let logTimer = null;
 
 function defaultTone(mode) {
   return {
-    toneMode: mode || 'sketch',
+    toneMode: mode || 'xdog',
     threshold: 170,
     binBold: 1,
     density: 6,
@@ -898,6 +969,18 @@ function defaultTone(mode) {
     sketchToneCut: 195,
     sketchDotSize: 9,
     sketchDotPat: 'circle',
+    xdogSigma: 1.25,
+    xdogEps: 92,
+    darkFill: 52,
+    xdogBold: 1,
+    xdogTone: false,
+    bnLo: 55,
+    bnHi: 218,
+    bnGamma: 0.85,
+    bnSharp: 0.65,
+    bnEdgeLock: 0.45,
+    bnScale: 3,
+    bnBold: 0,
     invert: false
   };
 }
@@ -905,7 +988,7 @@ function defaultTone(mode) {
 let state = {
   image: null,
   imageName: null,
-  tone: defaultTone('sketch'),
+  tone: defaultTone('xdog'),
   view: { fit: 'contain', rotate: 0, offsetX: 0, offsetY: 0, zoom: 1 },
   comparing: false,
   version: 0
@@ -933,8 +1016,10 @@ function clearDirty() {
 }
 
 const MODE_LABELS = {
-  atkinson: 'Atkinson 抖动',
+  xdog: 'XDoG 漫画精修',
   sketch: '智能线稿',
+  bluenoise: '蓝噪声热敏',
+  atkinson: 'Atkinson 抖动',
   binary: '黑白二值',
   dots: '黑白点阵'
 };
@@ -943,16 +1028,35 @@ function syncUI() {
   const t = state.tone;
   $('#modeBadge').textContent = MODE_LABELS[t.toneMode] || t.toneMode;
 
-  ['Atkinson', 'Sketch', 'Binary', 'Dots'].forEach(k => {
+  ['Xdog', 'Sketch', 'Bluenoise', 'Atkinson', 'Binary', 'Dots'].forEach(k => {
     const id = k.toLowerCase();
     $('#mode' + k).classList.toggle('on', t.toneMode === id);
   });
 
+  $('#paneXdog').style.display = t.toneMode === 'xdog' ? 'block' : 'none';
+  $('#paneBluenoise').style.display = t.toneMode === 'bluenoise' ? 'block' : 'none';
   $('#paneAtkinson').style.display = t.toneMode === 'atkinson' ? 'block' : 'none';
   $('#paneSketch').style.display = t.toneMode === 'sketch' ? 'block' : 'none';
   $('#paneBasic').style.display = (t.toneMode === 'binary' || t.toneMode === 'dots') ? 'block' : 'none';
   $('#dotsBox').style.display = t.toneMode === 'dots' ? 'block' : 'none';
   $('#binBoldBox').style.display = t.toneMode === 'binary' ? 'block' : 'none';
+
+  // XDoG sliders
+  $('#xdBold').value = t.xdogBold; $('#xdBoldVal').textContent = t.xdogBold + ' px';
+  $('#xdEps').value = t.xdogEps; $('#xdEpsVal').textContent = t.xdogEps;
+  $('#xdSig').value = t.xdogSigma; $('#xdSigVal').textContent = Number(t.xdogSigma).toFixed(2);
+  $('#xdDark').value = t.darkFill; $('#xdDarkVal').textContent = t.darkFill;
+  $('#xdToneChk').checked = !!t.xdogTone;
+
+  // BlueNoise sliders
+  document.querySelectorAll('[data-bnscale]').forEach(b => {
+    b.classList.toggle('on', parseInt(b.dataset.bnscale, 10) === t.bnScale);
+  });
+  $('#bnEdge').value = t.bnEdgeLock; $('#bnEdgeVal').textContent = Number(t.bnEdgeLock).toFixed(2);
+  $('#bnHi').value = t.bnHi; $('#bnHiVal').textContent = t.bnHi;
+  $('#bnLo').value = t.bnLo; $('#bnLoVal').textContent = t.bnLo;
+  $('#bnGamma').value = t.bnGamma; $('#bnGammaVal').textContent = Number(t.bnGamma).toFixed(2);
+  $('#bnBold').value = t.bnBold; $('#bnBoldVal').textContent = t.bnBold + ' px';
 
   // Atkinson sliders
   document.querySelectorAll('[data-tscale]').forEach(b => {
@@ -1017,6 +1121,10 @@ function draw() {
   const t = state.tone;
   if (state.comparing) {
     $('#stageInfo').textContent = '原图对比';
+  } else if (t.toneMode === 'xdog') {
+    $('#stageInfo').textContent = `XDoG 精修 · 灵敏 ${t.xdogEps} · 加粗 ${t.xdogBold}px · 实黑 ${t.darkFill}`;
+  } else if (t.toneMode === 'bluenoise') {
+    $('#stageInfo').textContent = `蓝噪声 ${t.bnScale}×点距 · 锁边 ${Number(t.bnEdgeLock).toFixed(2)} · 白点 ${t.bnHi}`;
   } else if (t.toneMode === 'atkinson') {
     $('#stageInfo').textContent = `Atkinson ${t.thermalScale}×点距 · 加粗 ${t.atkBold}px · 白点 ${t.hi}`;
   } else if (t.toneMode === 'sketch') {
@@ -1070,11 +1178,25 @@ function setMode(m) { state.tone.toneMode = m; syncUI(); draw(); markDirty(); }
 function setPattern(p) { state.tone.pattern = p; syncUI(); draw(); markDirty(); }
 function setSketchDotPat(p) { state.tone.sketchDotPat = p; syncUI(); draw(); markDirty(); }
 function setThermalScale(s) { state.tone.thermalScale = s; syncUI(); draw(); markDirty(); }
+function setBnScale(s) { state.tone.bnScale = s; syncUI(); draw(); markDirty(); }
 function onInvert() { state.tone.invert = $('#invertChk').checked; draw(); markDirty(); }
 function resetTone() { state.tone = defaultTone(state.tone.toneMode); syncUI(); draw(); markDirty(); }
 
 function onTone() {
   const t = state.tone;
+  t.xdogBold = parseInt($('#xdBold').value, 10);
+  t.xdogEps = parseInt($('#xdEps').value, 10);
+  t.xdogSigma = parseFloat($('#xdSig').value);
+  t.darkFill = parseInt($('#xdDark').value, 10);
+  t.xdogTone = $('#xdToneChk').checked;
+
+  t.bnEdgeLock = parseFloat($('#bnEdge').value);
+  t.bnHi = parseInt($('#bnHi').value, 10);
+  t.bnLo = parseInt($('#bnLo').value, 10);
+  if (t.bnLo >= t.bnHi - 10) t.bnLo = Math.max(0, t.bnHi - 10);
+  t.bnGamma = parseFloat($('#bnGamma').value);
+  t.bnBold = parseInt($('#bnBold').value, 10);
+
   t.atkBold = parseInt($('#atkBold').value, 10);
   t.hi = parseInt($('#atkHi').value, 10);
   t.lo = parseInt($('#atkLo').value, 10);

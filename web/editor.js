@@ -405,6 +405,121 @@
     writeBinaryMask(img, mask, invert);
   }
 
+  /* ---------- 5. XDoG 漫画精修（归一化高斯差分 + 实黑暗部保留 + 可选漫画网点） ---------- */
+  function gaussianBlurSep(src, w, h, sigma) {
+    if (sigma <= 0.1) return new Float32Array(src);
+    var rad = Math.max(1, Math.min(12, Math.ceil(sigma * 2.5)));
+    var kern = new Float32Array(2 * rad + 1);
+    var sumK = 0, inv2s2 = 1.0 / (2.0 * sigma * sigma);
+    for (var i = -rad; i <= rad; i++) {
+      var v = Math.exp(-(i * i) * inv2s2);
+      kern[i + rad] = v;
+      sumK += v;
+    }
+    for (var j = 0; j < kern.length; j++) kern[j] /= sumK;
+
+    var tmp = new Float32Array(w * h);
+    for (var y = 0; y < h; y++) {
+      var row = y * w;
+      for (var x = 0; x < w; x++) {
+        var acc = 0;
+        for (var k = -rad; k <= rad; k++) {
+          var nx = x + k;
+          if (nx < 0) nx = 0; else if (nx >= w) nx = w - 1;
+          acc += src[row + nx] * kern[k + rad];
+        }
+        tmp[row + x] = acc;
+      }
+    }
+    var out = new Float32Array(w * h);
+    for (var y2 = 0; y2 < h; y2++) {
+      for (var x2 = 0; x2 < w; x2++) {
+        var acc2 = 0;
+        for (var k2 = -rad; k2 <= rad; k2++) {
+          var ny = y2 + k2;
+          if (ny < 0) ny = 0; else if (ny >= h) ny = h - 1;
+          acc2 += tmp[ny * w + x2] * kern[k2 + rad];
+        }
+        out[y2 * w + x2] = acc2;
+      }
+    }
+    return out;
+  }
+
+  function applyXDoG(img, sigma, epsPct, darkFill, strokeBold, sketchTone, toneCutoff, dotSize, dotPat, invert) {
+    var w = img.width, h = img.height;
+    var s = (sigma > 0.3) ? sigma : 1.25;
+    var thr = ((epsPct > 50 && epsPct < 100) ? epsPct : 92) / 100.0;
+    var df = (darkFill >= 0) ? darkFill : 52;
+
+    var luma = extractLuma(img);
+    var ds = downscaleLumaMinBiased(luma, w, h, 2);
+    var sw = ds.w, sh = ds.h, small = ds.luma;
+
+    var g1 = gaussianBlurSep(small, sw, sh, s);
+    var g2 = gaussianBlurSep(small, sw, sh, s * 2.2);
+
+    var smallMask = new Uint8Array(sw * sh);
+    for (var i = 0; i < sw * sh; i++) {
+      var ratio = (g1[i] + 6.0) / (g2[i] + 6.0);
+      smallMask[i] = (ratio < thr || small[i] < df) ? 1 : 0;
+    }
+    var mask = upscaleMaskNearest(smallMask, sw, sh, w, h, 2);
+    mask = despeckleMask(mask, w, h);
+    if (strokeBold > 0) mask = dilateBlackMask(mask, w, h, strokeBold);
+    if (sketchTone) overlayScreentone(mask, luma, w, h, dotSize, toneCutoff, dotPat);
+    writeBinaryMask(img, mask, invert);
+  }
+
+  /* ---------- 6. 蓝噪声热敏（Interleaved Gradient Blue-Noise + 3×物理点距 + 边缘锁定） ---------- */
+  function applyBlueNoise(img, lo, hi, gamma, sharpen, edgeLock, thermalScale, strokeBold, invert) {
+    var origW = img.width, origH = img.height;
+    var scale = Math.max(1, Math.min(3, Math.round(thermalScale || 3)));
+    var luma = extractLuma(img);
+    var w = origW, h = origH;
+
+    if (scale > 1) {
+      var ds = downscaleLumaMinBiased(luma, origW, origH, scale);
+      luma = ds.luma; w = ds.w; h = ds.h;
+    }
+    if (sharpen > 0) luma = unsharpMask(luma, w, h, sharpen);
+
+    var span = Math.max(10, hi - lo);
+    var useGamma = Math.abs(gamma - 1.0) > 0.01;
+    for (var i = 0; i < luma.length; i++) {
+      var t = (luma[i] - lo) / span;
+      if (t < 0) t = 0; else if (t > 1) t = 1;
+      if (useGamma) t = Math.pow(t, gamma);
+      luma[i] = t * 255.0;
+    }
+
+    var el = (edgeLock >= 0) ? edgeLock : 0.45;
+    var mask = new Uint8Array(w * h);
+    for (var y = 0; y < h; y++) {
+      var yw = y * w;
+      var hasY = (y > 0 && y < h - 1);
+      for (var x = 0; x < w; x++) {
+        var val = luma[yw + x];
+        if (el > 0 && hasY && x > 0 && x < w - 1) {
+          var gx = -luma[(y - 1) * w + x - 1] + luma[(y - 1) * w + x + 1]
+                 - 2 * luma[yw + x - 1] + 2 * luma[yw + x + 1]
+                 - luma[(y + 1) * w + x - 1] + luma[(y + 1) * w + x + 1];
+          var gy = -luma[(y - 1) * w + x - 1] - 2 * luma[(y - 1) * w + x] - luma[(y - 1) * w + x + 1]
+                 + luma[(y + 1) * w + x - 1] + 2 * luma[(y + 1) * w + x] + luma[(y + 1) * w + x + 1];
+          val -= Math.sqrt(gx * gx + gy * gy) * 0.25 * el;
+        }
+        var m1 = (0.06711056 * x + 0.00583715 * y) % 1.0;
+        var ign = (52.9829189 * m1) % 1.0;
+        if (val >= 252.0) mask[yw + x] = 0;
+        else if (val <= 3.0) mask[yw + x] = 1;
+        else mask[yw + x] = (val / 255.0) < ign ? 1 : 0;
+      }
+    }
+    if (scale > 1) mask = upscaleMaskNearest(mask, w, h, origW, origH, scale);
+    if (strokeBold > 0) mask = dilateBlackMask(mask, origW, origH, strokeBold);
+    writeBinaryMask(img, mask, invert);
+  }
+
   /* ---------- 大津法自动阈值 ---------- */
   function luminanceHistogram(img) {
     var hist = new Uint32Array(256);
@@ -507,6 +622,12 @@
     } else if (tone.toneMode === "sketch") {
       applySketch(out, tone.sketchRad, tone.sketchK, tone.edgeBoost, tone.sketchBold,
         tone.sketchTone, tone.sketchToneCut, tone.sketchDotSize, tone.sketchDotPat, inv);
+    } else if (tone.toneMode === "xdog") {
+      applyXDoG(out, tone.xdogSigma, tone.xdogEps, tone.darkFill, tone.xdogBold,
+        tone.xdogTone, tone.sketchToneCut, tone.sketchDotSize, tone.sketchDotPat, inv);
+    } else if (tone.toneMode === "bluenoise") {
+      applyBlueNoise(out, tone.bnLo, tone.bnHi, tone.bnGamma, tone.bnSharp,
+        tone.bnEdgeLock, tone.bnScale, tone.bnBold, inv);
     } else {
       applyBinaryThreshold(out, tone.threshold, tone.binBold, inv);
     }

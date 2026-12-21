@@ -41,6 +41,11 @@ type Options struct {
 	SketchToneCut float64 // Brightness cutoff (120..240): pixels darker than this get screentone dots
 	SketchDotSize int     // Screentone cell size in px (4..18, default 9 = 3x thermal dot)
 	SketchDotPat  string  // Screentone shape: "circle" | "diamond" | "cross" | "grid"
+	XDoGSigma     float64 // XDoG fine Gaussian sigma at 2x scale (0.6..2.5, default 1.15)
+	XDoGSharp     float64 // XDoG edge sharpness p (5..50, default 24)
+	XDoGEps       float64 // XDoG threshold (130..235, default 195)
+	DarkFill      float64 // Solid black preservation cutoff for XDoG (0..130, default 58)
+	EdgeLock      float64 // Sobel edge darkening for Blue-Noise mode (0..1.2, default 0.45)
 }
 
 // DefaultOptions returns the recommended thermal-calibrated Atkinson preset.
@@ -92,6 +97,18 @@ var Presets = map[string]Options{
 		Fit: "contain", Trim: true, Mode: "sketch",
 		SketchRad: 15, SketchK: 0.20, EdgeBoost: 0.55, StrokeBold: 2, Despeckle: true,
 		SketchTone: true, SketchToneCut: 195, SketchDotSize: 9, SketchDotPat: "circle",
+	},
+	"xdog": {
+		// Normalized Ratio-XDoG (illumination-invariant Gaussian contour extraction) + solid dark fill + thermal bolding.
+		Fit: "contain", Trim: true, Mode: "xdog",
+		XDoGSigma: 1.25, XDoGSharp: 2.2, XDoGEps: 92.0, DarkFill: 52.0,
+		StrokeBold: 1, Despeckle: true,
+	},
+	"bluenoise": {
+		// Interleaved Gradient Blue-Noise at 3x native thermal dot grid + Sobel edge lock + dot-gain compensation.
+		Fit: "contain", Trim: true, Mode: "bluenoise",
+		Level: "stretch", Lo: 55, Hi: 218, Gamma: 0.85, Sharpen: 0.65, EdgeLock: 0.45,
+		ThermalScale: 3,
 	},
 	"fs240": {
 		Fit: "contain", Trim: true, Mode: "fs",
@@ -182,6 +199,10 @@ func ToStrictBytes(src image.Image, opts Options) ([]byte, error) {
 		blackMask = DotMatrixMask(luma, Width, Height, opts.Density, float64(opts.Threshold), opts.Pattern)
 	case "sketch":
 		blackMask = SketchMask(luma, Width, Height, opts.SketchRad, opts.SketchK, opts.EdgeBoost)
+	case "xdog":
+		blackMask = XDoGMask(luma, Width, Height, opts.XDoGSigma, opts.XDoGSharp, opts.XDoGEps, opts.DarkFill)
+	case "bluenoise":
+		blackMask = BlueNoiseMask(luma, Width, Height, tScale, opts.Level, opts.Lo, opts.Hi, opts.Gamma, opts.Sharpen, opts.EdgeLock)
 	case "bayer8":
 		l := applyLevels(luma, opts.Level, opts.Lo, opts.Hi, opts.Gamma)
 		blackMask = Bayer8Mask(l, Width, Height)
@@ -212,7 +233,7 @@ func ToStrictBytes(src image.Image, opts Options) ([]byte, error) {
 	if opts.StrokeBold > 0 {
 		blackMask = DilateBlackMask(blackMask, Width, Height, opts.StrokeBold)
 	}
-	if opts.Mode == "sketch" && opts.SketchTone {
+	if (opts.Mode == "sketch" || opts.Mode == "xdog") && opts.SketchTone {
 		toneMask := ScreentoneMask(luma, Width, Height, opts.SketchDotSize, opts.SketchToneCut, opts.SketchDotPat)
 		for i, t := range toneMask {
 			if t {
@@ -909,4 +930,164 @@ func DilateBlackMask(mask []bool, w, h, radius int) []bool {
 		}
 	}
 	return out
+}
+
+// gaussianBlurSep applies a fast separable 1D Gaussian blur with standard deviation sigma.
+func gaussianBlurSep(src []float64, w, h int, sigma float64) []float64 {
+	if sigma <= 0.1 {
+		cp := make([]float64, len(src))
+		copy(cp, src)
+		return cp
+	}
+	rad := int(math.Ceil(sigma * 2.5))
+	if rad < 1 {
+		rad = 1
+	} else if rad > 12 {
+		rad = 12
+	}
+	kern := make([]float64, 2*rad+1)
+	sumK := 0.0
+	inv2s2 := 1.0 / (2.0 * sigma * sigma)
+	for i := -rad; i <= rad; i++ {
+		v := math.Exp(-float64(i*i) * inv2s2)
+		kern[i+rad] = v
+		sumK += v
+	}
+	for i := range kern {
+		kern[i] /= sumK
+	}
+
+	tmp := make([]float64, w*h)
+	for y := 0; y < h; y++ {
+		row := y * w
+		for x := 0; x < w; x++ {
+			acc := 0.0
+			for k := -rad; k <= rad; k++ {
+				nx := x + k
+				if nx < 0 {
+					nx = 0
+				} else if nx >= w {
+					nx = w - 1
+				}
+				acc += src[row+nx] * kern[k+rad]
+			}
+			tmp[row+x] = acc
+		}
+	}
+
+	out := make([]float64, w*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			acc := 0.0
+			for k := -rad; k <= rad; k++ {
+				ny := y + k
+				if ny < 0 {
+					ny = 0
+				} else if ny >= h {
+					ny = h - 1
+				}
+				acc += tmp[ny*w+x] * kern[k+rad]
+			}
+			out[y*w+x] = acc
+		}
+	}
+	return out
+}
+
+// XDoGMask implements illumination-invariant Normalized Ratio-XDoG at 2x scale (450x615)
+// + solid dark-fill preservation, then upscales to 900x1230.
+// Flat regions of ANY brightness stay 100% pure white (zero shadow blobs), while dark
+// strokes extract cleanly with silky Gaussian contours.
+func XDoGMask(luma []float64, w, h int, sigma, ratioK, epsPct, darkFill float64) []bool {
+	if sigma <= 0 {
+		sigma = 1.25
+	}
+	if ratioK <= 1.1 {
+		ratioK = 2.2
+	}
+	if epsPct <= 50 || epsPct >= 100 {
+		epsPct = 92.0
+	}
+	if darkFill < 0 {
+		darkFill = 52.0
+	}
+	thr := epsPct / 100.0
+
+	const scale = 2
+	sw, sh := w/scale, h/scale
+	small := DownscaleLumaMinBiased(luma, w, h, scale)
+
+	g1 := gaussianBlurSep(small, sw, sh, sigma)
+	g2 := gaussianBlurSep(small, sw, sh, sigma*ratioK)
+
+	smallMask := make([]bool, sw*sh)
+	for i := 0; i < sw*sh; i++ {
+		// Illumination-invariant Gaussian ratio: flat surfaces = 1.0 (pure white), dark lines < thr (black)
+		ratio := (g1[i] + 6.0) / (g2[i] + 6.0)
+		if ratio < thr || small[i] < darkFill {
+			smallMask[i] = true
+		}
+	}
+	return UpscaleMaskNearest(smallMask, sw, sh, w, h, scale)
+}
+
+// BlueNoiseMask implements Interleaved Gradient Blue-Noise (Jimenez 2014) at native
+// physical thermal dot resolution (3x = 300x410) with Sobel edge locking and thermal
+// dot-gain compensation.
+func BlueNoiseMask(luma []float64, w, h, scale int, level string, lo, hi, gamma, sharpen, edgeLock float64) []bool {
+	if scale < 1 {
+		scale = 3
+	} else if scale > 3 {
+		scale = 3
+	}
+	var work []float64
+	ww, wh := w, h
+	if scale > 1 {
+		ww, wh = w/scale, h/scale
+		work = DownscaleLumaMinBiased(luma, w, h, scale)
+	} else {
+		work = make([]float64, len(luma))
+		copy(work, luma)
+	}
+
+	if sharpen > 0 {
+		work = UnsharpMask(work, ww, wh, sharpen)
+	}
+	if level == "" {
+		level = "stretch"
+	}
+	work = applyLevels(work, level, lo, hi, gamma)
+
+	smallMask := make([]bool, ww*wh)
+	for y := 0; y < wh; y++ {
+		for x := 0; x < ww; x++ {
+			idx := y*ww + x
+			val := work[idx]
+			if edgeLock > 0 && x > 0 && x < ww-1 && y > 0 && y < wh-1 {
+				gx := -work[(y-1)*ww+(x-1)] + work[(y-1)*ww+(x+1)] -
+					2*work[y*ww+(x-1)] + 2*work[y*ww+(x+1)] -
+					work[(y+1)*ww+(x-1)] + work[(y+1)*ww+(x+1)]
+				gy := -work[(y-1)*ww+(x-1)] - 2*work[(y-1)*ww+x] - work[(y-1)*ww+(x+1)] +
+					work[(y+1)*ww+(x-1)] + 2*work[(y+1)*ww+x] + work[(y+1)*ww+(x+1)]
+				grad := math.Sqrt(gx*gx+gy*gy) * 0.25
+				val -= grad * edgeLock
+			}
+			ign := math.Mod(52.9829189*math.Mod(0.06711056*float64(x)+0.00583715*float64(y), 1.0), 1.0)
+			if ign < 0 {
+				ign += 1.0
+			}
+			if val >= 252.0 {
+				smallMask[idx] = false
+			} else if val <= 3.0 {
+				smallMask[idx] = true
+			} else {
+				smallMask[idx] = (val / 255.0) < ign
+			}
+		}
+	}
+
+	if scale > 1 {
+		return UpscaleMaskNearest(smallMask, ww, wh, w, h, scale)
+	}
+	return smallMask
 }
