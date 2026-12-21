@@ -46,12 +46,12 @@ type Options struct {
 	XDoGEps       float64 // XDoG threshold (130..235, default 195)
 	DarkFill      float64 // Solid black preservation cutoff for XDoG (0..130, default 58)
 	EdgeLock      float64 // Sobel edge darkening for Blue-Noise mode (0..1.2, default 0.45)
-	MangaDetail   float64 // MangaInk valley threshold (8..45, lower = more fine lines, default 18)
-	MangaInkBlack float64 // MangaInk solid ink fill cutoff (0..110, default 52)
-	MangaBold     int     // MangaInk density-adaptive max bolding (0..3, default 2)
-	MangaTone     bool    // Enable 45-degree rotated manga screentone with line-halo guard
-	MangaToneCut  float64 // Screentone white cutoff (120..235, default 192)
-	MangaPitch    float64 // 45-degree screentone pitch in px (7..18, default 10)
+	MangaDetail   float64 // MangaInk ridge/edge threshold (6..28, lower = more fine lines, default 10)
+	MangaInkBlack float64 // MangaInk solid ink fill cutoff (0..115, default 62)
+	MangaBold     int     // MangaInk SVG-capsule pen weight level (0..3, default 2)
+	MangaTone     bool    // Enable full-hierarchy 45-degree rotated manga screentone
+	MangaToneCut  float64 // Screentone white highlight cutoff (140..244, default 236)
+	MangaPitch    float64 // 45-degree screentone pitch in px (7..16, default 9)
 }
 
 // DefaultOptions returns the recommended thermal-calibrated Atkinson preset.
@@ -105,16 +105,16 @@ var Presets = map[string]Options{
 		SketchTone: true, SketchToneCut: 195, SketchDotSize: 9, SketchDotPat: "circle",
 	},
 	"manga": {
-		// Custom MangaInk v4 engine: bilateral pre-denoise + 5-scale symmetric valley + 2px-stride step contour + smart bolding + 45° airy screentone.
+		// Custom MangaInk v7 engine: 2D halftone descreener + calligraphic top-hat & sharp-flank chibi fill + ETF coherent ridge/monotonic color step-edge + SVG capsule pen + full-hierarchy 45° screentone.
 		Fit: "contain", Trim: true, Mode: "manga",
-		MangaDetail: 15.0, MangaInkBlack: 64.0, MangaBold: 2,
-		MangaTone: true, MangaToneCut: 223.0, MangaPitch: 10.0,
+		MangaDetail: 10.0, MangaInkBlack: 62.0, MangaBold: 2,
+		MangaTone: true, MangaToneCut: 236.0, MangaPitch: 9.0,
 	},
 	"manga_line": {
-		// Pure MangaInk v4 line art + solid darks (no halftone dots).
+		// Pure MangaInk v7 coherent line art + solid darks (no halftone dots).
 		Fit: "contain", Trim: true, Mode: "manga",
-		MangaDetail: 15.0, MangaInkBlack: 64.0, MangaBold: 2,
-		MangaTone: false, MangaToneCut: 223.0, MangaPitch: 10.0,
+		MangaDetail: 10.0, MangaInkBlack: 62.0, MangaBold: 2,
+		MangaTone: false, MangaToneCut: 236.0, MangaPitch: 9.0,
 	},
 	"xdog": {
 		// Normalized Ratio-XDoG (illumination-invariant Gaussian contour extraction) + solid dark fill + thermal bolding.
@@ -959,11 +959,11 @@ func gaussianBlurSep(src []float64, w, h int, sigma float64) []float64 {
 		copy(cp, src)
 		return cp
 	}
-	rad := int(math.Ceil(sigma * 2.5))
+	rad := int(math.Ceil(sigma * 2.6))
 	if rad < 1 {
 		rad = 1
-	} else if rad > 12 {
-		rad = 12
+	} else if rad > 22 {
+		rad = 22
 	}
 	kern := make([]float64, 2*rad+1)
 	sumK := 0.0
@@ -1112,223 +1112,453 @@ func BlueNoiseMask(luma []float64, w, h, scale int, level string, lo, hi, gamma,
 	return smallMask
 }
 
-// MangaInkMask is our custom-built manga conversion engine tailored for 203 DPI thermal cup stickers:
-//  1. Full-resolution 900x1230 RGB color-aware narrow valley detector (captures equal-luminance color boundaries
-//     and fine anime strokes without triggering on soft cheek/forehead gradients).
-//  2. Solid manga ink layer with eye-catchlight highlight protection.
-//  3. Density-adaptive smart bolding: thickens sparse thin outer contours (+2px) so thermal printing never drops
-//     them, while keeping high-density regions (eyes, eyelashes, lace, brooches) at 0px dilation so they never blob.
-//  4. Non-line isolated tone estimation + 45-degree rotated cosine manga screentone + 2px white line-breathing halo
-//     + minimum printable dot-core clamp (eliminates cheek tone bleed and 1px unprintable dust).
-func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, valleyThr, inkBlack float64, maxBold int, useTone bool, toneCutoff, pitch float64) []bool {
-	if valleyThr <= 2 {
-		valleyThr = 15.0
+func clampFloat(v, lo, hi float64) float64 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func bilerpAt(buf []float64, w, h int, fx, fy float64) float64 {
+	if fx < 0 {
+		fx = 0
+	} else if fx > float64(w-1) {
+		fx = float64(w - 1)
+	}
+	if fy < 0 {
+		fy = 0
+	} else if fy > float64(h-1) {
+		fy = float64(h - 1)
+	}
+	x0 := int(fx)
+	y0 := int(fy)
+	x1 := x0 + 1
+	if x1 >= w {
+		x1 = w - 1
+	}
+	y1 := y0 + 1
+	if y1 >= h {
+		y1 = h - 1
+	}
+	dx := fx - float64(x0)
+	dy := fy - float64(y0)
+	v00 := buf[y0*w+x0]
+	v10 := buf[y0*w+x1]
+	v01 := buf[y1*w+x0]
+	v11 := buf[y1*w+x1]
+	return (v00*(1.0-dx)+v10*dx)*(1.0-dy) + (v01*(1.0-dx)+v11*dx)*dy
+}
+
+func slidingExtrema1D(src []float64, w, h, r int, horiz, isMax bool) []float64 {
+	out := make([]float64, len(src))
+	length, lines := w, h
+	if !horiz {
+		length, lines = h, w
+	}
+	dq := make([]int, 0, length)
+	for ln := 0; ln < lines; ln++ {
+		at := func(k int) int {
+			if horiz {
+				return ln*w + k
+			}
+			return k*w + ln
+		}
+		dq = dq[:0]
+		next := 0
+		for k := 0; k < length; k++ {
+			hi := k + r
+			if hi > length-1 {
+				hi = length - 1
+			}
+			for next <= hi {
+				v := src[at(next)]
+				if isMax {
+					for len(dq) > 0 && v >= src[at(dq[len(dq)-1])] {
+						dq = dq[:len(dq)-1]
+					}
+				} else {
+					for len(dq) > 0 && v <= src[at(dq[len(dq)-1])] {
+						dq = dq[:len(dq)-1]
+					}
+				}
+				dq = append(dq, next)
+				next++
+			}
+			for dq[0] < k-r {
+				dq = dq[1:]
+			}
+			out[at(k)] = src[at(dq[0])]
+		}
+	}
+	return out
+}
+
+func morphMax(src []float64, w, h, r int) []float64 {
+	return slidingExtrema1D(slidingExtrema1D(src, w, h, r, true, true), w, h, r, false, true)
+}
+
+func morphMin(src []float64, w, h, r int) []float64 {
+	return slidingExtrema1D(slidingExtrema1D(src, w, h, r, true, false), w, h, r, false, false)
+}
+
+func morphClose(src []float64, w, h, r int) []float64 {
+	return morphMin(morphMax(src, w, h, r), w, h, r)
+}
+
+func detectContentBounds(canvas *image.RGBA, luma []float64, w, h int) (int, int, int, int) {
+	if canvas == nil {
+		return 0, 0, w - 1, h - 1
+	}
+	yTop, yBot := 0, h-1
+	for y := 0; y < h; y++ {
+		allWhite := true
+		row := y * w
+		for x := 0; x < w; x++ {
+			off := canvas.PixOffset(x, y)
+			if luma[row+x] < 253.5 || canvas.Pix[off] < 252 || canvas.Pix[off+1] < 252 || canvas.Pix[off+2] < 252 {
+				allWhite = false
+				break
+			}
+		}
+		if !allWhite {
+			yTop = y
+			break
+		}
+	}
+	for y := h - 1; y >= yTop; y-- {
+		allWhite := true
+		row := y * w
+		for x := 0; x < w; x++ {
+			off := canvas.PixOffset(x, y)
+			if luma[row+x] < 253.5 || canvas.Pix[off] < 252 || canvas.Pix[off+1] < 252 || canvas.Pix[off+2] < 252 {
+				allWhite = false
+				break
+			}
+		}
+		if !allWhite {
+			yBot = y
+			break
+		}
+	}
+	xLeft, xRight := 0, w-1
+	for x := 0; x < w; x++ {
+		allWhite := true
+		for y := yTop; y <= yBot; y++ {
+			off := canvas.PixOffset(x, y)
+			if luma[y*w+x] < 253.5 || canvas.Pix[off] < 252 || canvas.Pix[off+1] < 252 || canvas.Pix[off+2] < 252 {
+				allWhite = false
+				break
+			}
+		}
+		if !allWhite {
+			xLeft = x
+			break
+		}
+	}
+	for x := w - 1; x >= xLeft; x-- {
+		allWhite := true
+		for y := yTop; y <= yBot; y++ {
+			off := canvas.PixOffset(x, y)
+			if luma[y*w+x] < 253.5 || canvas.Pix[off] < 252 || canvas.Pix[off+1] < 252 || canvas.Pix[off+2] < 252 {
+				allWhite = false
+				break
+			}
+		}
+		if !allWhite {
+			xRight = x
+			break
+		}
+	}
+	return xLeft, yTop, xRight, yBot
+}
+
+// MangaInkMask is our custom MangaInk v7 engine tailored for 203 DPI thermal cup stickers:
+//  1. 2D Isotropy-Gated Halftone Descreener: automatically melts pre-existing manga screentone dots
+//     without blurring parallel hair lines or pastel illustrations.
+//  2. Calligraphic Drawn-Ink Body Layer: fine black top-hat (<=8px strokes) + sharp-flank 2D hysteresis
+//     for wide colored chibi strokes (up to 32px) + subpixel Gaussian contour smoothing.
+//  3. Multi-Channel Opponent-Color Structure Tensor + 11-tap Curved ETF Streamline Integration:
+//     extracts continuous ridges AND path-monotonic region silhouettes (white cat ears, flower petals)
+//     with focus/acutance bokeh rejection and zero double-line artifacts.
+//  4. Subpixel SVG-Capsule Pen Rendering: angle-invariant uniform stroke width with tapered free tips.
+//  5. Ink-Fringe-Excluded Surface Tone + Full-Hierarchy [7.5%..90% -> 100%] 45° Manga Screentone.
+func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBlack float64, boldLevel int, useTone bool, toneCutoff, pitch float64) []bool {
+	if detailThr <= 2 {
+		detailThr = 10.0
 	}
 	if inkBlack < 0 {
-		inkBlack = 64.0
+		inkBlack = 62.0
 	}
-	if maxBold < 0 {
-		maxBold = 0
-	} else if maxBold > 3 {
-		maxBold = 3
+	if boldLevel < 0 {
+		boldLevel = 0
+	} else if boldLevel > 3 {
+		boldLevel = 3
 	}
 	if toneCutoff <= 60 || toneCutoff > 248 {
-		toneCutoff = 223.0
+		toneCutoff = 236.0
 	}
 	if pitch < 6 {
-		pitch = 10.0
+		pitch = 9.0
 	}
 
 	n := w * h
-	stride := w + 1
+	ax0, ay0, ax1, ay1 := detectContentBounds(canvas, luma, w, h)
+	hasTopPad := ay0 > 8
+	hasBotPad := ay1 < h-9
+	hasLeftPad := ax0 > 8
+	hasRightPad := ax1 < w-9
 
-	// 1. Edge-preserving 5x5 bilateral pre-filter: wipes out JPEG 8x8 mosquito ringing
-	//    and upscaling artifacts while keeping real anime strokes razor-sharp.
-	clean := make([]float64, n)
-	const rangeSigma2 = 2.0 * 26.0 * 26.0
-	var spWeight = [5][5]float64{
-		{0.25, 0.5, 0.6, 0.5, 0.25},
-		{0.5, 0.85, 1.0, 0.85, 0.5},
-		{0.6, 1.0, 1.2, 1.0, 0.6},
-		{0.5, 0.85, 1.0, 0.85, 0.5},
-		{0.25, 0.5, 0.6, 0.5, 0.25},
-	}
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			c := luma[y*w+x]
-			wSum, vSum := 0.0, 0.0
-			for dy := -2; dy <= 2; dy++ {
-				ny := y + dy
-				if ny < 0 {
-					ny = 0
-				} else if ny >= h {
-					ny = h - 1
-				}
-				row := ny * w
-				for dx := -2; dx <= 2; dx++ {
-					nx := x + dx
-					if nx < 0 {
-						nx = 0
-					} else if nx >= w {
-						nx = w - 1
-					}
-					v := luma[row+nx]
-					diff := v - c
-					wt := spWeight[dy+2][dx+2] * math.Exp(-(diff*diff)/rangeSigma2)
-					wSum += wt
-					vSum += wt * v
-				}
+	// 1. Perceptual Opponent Channels (L, Ca, Cb)
+	ca := make([]float64, n)
+	cb := make([]float64, n)
+	if canvas != nil {
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				off := canvas.PixOffset(x, y)
+				r := float64(canvas.Pix[off])
+				g := float64(canvas.Pix[off+1])
+				b := float64(canvas.Pix[off+2])
+				idx := y*w + x
+				ca[idx] = 0.5 * (r - g)
+				cb[idx] = 0.25 * (r + g - 2.0*b)
 			}
-			clean[y*w+x] = vSum / wSum
 		}
 	}
 
-	// Gaussian smooth (sigma=1.35) of bilateral-cleaned luma turns upscaled low-res JPEG staircases into smooth vector curves
-	smooth := gaussianBlurSep(clean, w, h, 1.35)
+	isPadSeam := func(x, y int) bool {
+		idx := y*w + x
+		if luma[idx] < 88.0 && (math.Abs(ca[idx])+math.Abs(cb[idx])) < 7.0 {
+			return false
+		}
+		if hasTopPad && y >= ay0-5 && y <= ay0+5 {
+			return true
+		}
+		if hasBotPad && y >= ay1-5 && y <= ay1+5 {
+			return true
+		}
+		if hasLeftPad && x >= ax0-5 && x <= ax0+5 {
+			return true
+		}
+		if hasRightPad && x >= ax1-5 && x <= ax1+5 {
+			return true
+		}
+		return false
+	}
 
-	// 2. Multi-scale 4-directional Symmetric Valley Detector (radii 2..16 covers 1px hair strands up to 32px thick chibi strokes!)
-	rawLine := make([]bool, n)
-	strongPeak := make([]bool, n)
+	lsFine := gaussianBlurSep(luma, w, h, 1.0)
+	lMid := gaussianBlurSep(luma, w, h, 1.8)
+	lDesc := gaussianBlurSep(luma, w, h, 3.0)
+	lAmb := gaussianBlurSep(luma, w, h, 7.5)
+	cas := gaussianBlurSep(ca, w, h, 1.15)
+	cbs := gaussianBlurSep(cb, w, h, 1.15)
+
+	// 2. Precision 2D Screentone Detector (Texture Density × Mid-Gray Gate × 2D Isotropy Gate)
+	tex := make([]float64, n)
+	lJxx := make([]float64, n)
+	lJyy := make([]float64, n)
+	lJxy := make([]float64, n)
+	for y := 1; y < h-1; y++ {
+		row := y * w
+		for x := 1; x < w-1; x++ {
+			i := row + x
+			if math.Abs(luma[i]-lMid[i]) > 4.0 {
+				tex[i] = 1.0
+			}
+			dx := 0.5 * (lsFine[i+1] - lsFine[i-1])
+			dy := 0.5 * (lsFine[i+w] - lsFine[i-w])
+			lJxx[i], lJyy[i], lJxy[i] = dx*dx, dy*dy, dx*dy
+		}
+	}
+	texFrac := gaussianBlurSep(tex, w, h, 5.0)
+	isoJxx := gaussianBlurSep(lJxx, w, h, 4.2)
+	isoJyy := gaussianBlurSep(lJyy, w, h, 4.2)
+	isoJxy := gaussianBlurSep(lJxy, w, h, 4.2)
+
+	htRaw := make([]float64, n)
+	for i := 0; i < n; i++ {
+		df := isoJxx[i] - isoJyy[i]
+		cohL := math.Sqrt(df*df+4.0*isoJxy[i]*isoJxy[i]) / (isoJxx[i] + isoJyy[i] + 1.0)
+		isoGate := clampFloat((0.44-cohL)/0.16, 0.0, 1.0)
+		grayGate := clampFloat((242.0-lDesc[i])/14.0, 0.0, 1.0) * clampFloat((lDesc[i]-82.0)/22.0, 0.0, 1.0)
+		htRaw[i] = clampFloat((texFrac[i]-0.40)/0.18, 0.0, 1.0) * grayGate * isoGate
+	}
+	htW := gaussianBlurSep(htRaw, w, h, 3.0)
+
+	ls := make([]float64, n)
+	for i := 0; i < n; i++ {
+		wgt := clampFloat(htW[i]*1.35, 0.0, 1.0)
+		ls[i] = lsFine[i]*(1.0-wgt) + lDesc[i]*wgt
+	}
+
+	// 3. Multi-Channel DiZenzo Structure Tensor (sigma=1.95 agile + sigma=5.5 macro)
+	jxx := make([]float64, n)
+	jxy := make([]float64, n)
+	jyy := make([]float64, n)
+	gradFine := make([]float64, n)
+	for y := 1; y < h-1; y++ {
+		row := y * w
+		for x := 1; x < w-1; x++ {
+			i := row + x
+			lx := 0.5 * (ls[i+1] - ls[i-1])
+			ly := 0.5 * (ls[i+w] - ls[i-w])
+			ax := 0.5 * (cas[i+1] - cas[i-1])
+			ay := 0.5 * (cas[i+w] - cas[i-w])
+			bx := 0.5 * (cbs[i+1] - cbs[i-1])
+			by := 0.5 * (cbs[i+w] - cbs[i-w])
+			gradFine[i] = math.Sqrt(lx*lx + ly*ly)
+			jxx[i] = lx*lx + 2.4*(ax*ax+bx*bx)
+			jxy[i] = lx*ly + 2.4*(ax*ay+bx*by)
+			jyy[i] = ly*ly + 2.4*(ay*ay+by*by)
+		}
+	}
+	sxx := gaussianBlurSep(jxx, w, h, 1.95)
+	sxy := gaussianBlurSep(jxy, w, h, 1.95)
+	syy := gaussianBlurSep(jyy, w, h, 1.95)
+
+	mxx := gaussianBlurSep(jxx, w, h, 5.5)
+	mxy := gaussianBlurSep(jxy, w, h, 5.5)
+	myy := gaussianBlurSep(jyy, w, h, 5.5)
+
+	cohFine := make([]float32, n)
+	macroCoh := make([]float32, n)
+	nxArr := make([]float32, n)
+	nyArr := make([]float32, n)
+
+	for i := 0; i < n; i++ {
+		tr := sxx[i] + syy[i]
+		df := sxx[i] - syy[i]
+		disc := math.Sqrt(df*df + 4.0*sxy[i]*sxy[i])
+		cohFine[i] = float32(disc / (tr + 12.0))
+
+		mtr := mxx[i] + myy[i]
+		mdf := mxx[i] - myy[i]
+		mdisc := math.Sqrt(mdf*mdf + 4.0*mxy[i]*mxy[i])
+		macroCoh[i] = float32(mdisc / (mtr + 12.0))
+
+		useDf, useSxy, useDisc := df, sxy[i], disc
+		if htW[i] > 0.30 {
+			useDf, useSxy, useDisc = mdf, mxy[i], mdisc
+		}
+		vx := useDf + useDisc
+		vy := 2.0 * useSxy
+		if math.Abs(vx)+math.Abs(vy) < 1e-6 {
+			vx = 2.0 * useSxy
+			vy = -useDf + useDisc
+		}
+		mag := math.Sqrt(vx*vx + vy*vy)
+		if mag > 1e-8 {
+			nxArr[i] = float32(vx / mag)
+			nyArr[i] = float32(vy / mag)
+		} else {
+			nxArr[i] = 1
+			nyArr[i] = 0
+		}
+	}
+
+	// 4. Calligraphic Drawn-Ink Body Layer (Deep Ink + Fine Top-Hat + Sharp-Flank Wide Chibi Hysteresis)
+	cSmall := morphClose(ls, w, h, 4)
+	cLarge := morphClose(ls, w, h, 16)
+	gNear4 := morphMax(gradFine, w, h, 4)
+
+	solidBody := make([]bool, n)
+	strokeInk := make([]bool, n)
 	catchlight := make([]bool, n)
+	chibiSeed := make([]int, 0, 2048)
 
-	dirs := [4][2]int{{1, 0}, {0, 1}, {1, 1}, {1, -1}}
-	radii := [5]int{2, 4, 7, 11, 16}
-
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			idx := y*w + x
-			lv := smooth[idx]
-			rawLv := clean[idx]
-
-			// Eye catchlight guard: bright local sparkle next to dark pupil
-			if rawLv >= 178 && x > 2 && x < w-3 && y > 2 && y < h-3 {
+	for y := 4; y < h-4; y++ {
+		row := y * w
+		for x := 4; x < w-4; x++ {
+			i := row + x
+			if isPadSeam(x, y) {
+				continue
+			}
+			if luma[i] >= 182 {
 				minNb := 255.0
 				for dy := -2; dy <= 2; dy += 2 {
 					for dx := -2; dx <= 2; dx += 2 {
-						if v := clean[(y+dy)*w+x+dx]; v < minNb {
+						if v := ls[(y+dy)*w+x+dx]; v < minNb {
 							minNb = v
 						}
 					}
 				}
-				if minNb < inkBlack+25 && (rawLv-minNb) > 55 {
-					catchlight[idx] = true
+				if minNb < inkBlack+22 && luma[i]-minNb > 55 {
+					catchlight[i] = true
 					continue
 				}
 			}
 
-			// Multi-scale symmetric valley response across 4 orientations
-			bestValley := 0.0
-			for _, r := range radii {
-				for _, d := range dirs {
-					dx, dy := d[0]*r, d[1]*r
-					x1, y1 := x-dx, y-dy
-					x2, y2 := x+dx, y+dy
-					if x1 < 0 || x1 >= w || y1 < 0 || y1 >= h || x2 < 0 || x2 >= w || y2 < 0 || y2 >= h {
-						continue
+			rv := ls[i]
+			hw := htW[i]
+
+			if rv < inkBlack && hw < 0.25 {
+				sharpDark := rv < inkBlack*0.56 || (lAmb[i]-rv) > 15.0 || cohFine[i] > 0.52
+				if sharpDark {
+					solidBody[i] = true
+					if (lAmb[i] - rv) > 18.0 {
+						strokeInk[i] = true
 					}
-					v1 := smooth[y1*w+x1]
-					v2 := smooth[y2*w+x2]
-					smallerSide := v1
-					if v2 < smallerSide {
-						smallerSide = v2
-					}
-					val := smallerSide - lv
-					if val > bestValley {
-						bestValley = val
-					}
+					continue
 				}
 			}
 
-			// Thin localized step-edge & RGB color-difference contour across 2px stride (captures anti-aliased
-			// boundaries like white cat ears against pastel background without creating double-lines!)
-			stepScore := 0.0
-			if x > 2 && x < w-3 && y > 2 && y < h-3 {
-				gx := clean[y*w+x+2] - clean[y*w+x-2]
-				gy := clean[(y+2)*w+x] - clean[(y-2)*w+x]
-				grad2 := math.Sqrt(gx*gx + gy*gy)
-				lap2 := (clean[y*w+x-2]+clean[y*w+x+2]+clean[(y-2)*w+x]+clean[(y+2)*w+x])*0.25 - rawLv
-				if lap2 > 2.2 && grad2 > valleyThr*1.6 {
-					stepScore = grad2 * 0.46
-				}
-				if canvas != nil {
-					oL := canvas.PixOffset(x-2, y)
-					oR := canvas.PixOffset(x+2, y)
-					oU := canvas.PixOffset(x, y-2)
-					oD := canvas.PixOffset(x, y+2)
-					dr := math.Abs(float64(canvas.Pix[oR])-float64(canvas.Pix[oL])) + math.Abs(float64(canvas.Pix[oD])-float64(canvas.Pix[oU]))
-					dg := math.Abs(float64(canvas.Pix[oR+1])-float64(canvas.Pix[oL+1])) + math.Abs(float64(canvas.Pix[oD+1])-float64(canvas.Pix[oU+1]))
-					db := math.Abs(float64(canvas.Pix[oR+2])-float64(canvas.Pix[oL+2])) + math.Abs(float64(canvas.Pix[oD+2])-float64(canvas.Pix[oU+2]))
-					maxC := math.Max(dr, math.Max(dg, db)) * 0.35
-					if lap2 > 1.5 && maxC > stepScore {
-						stepScore = maxC * 0.55
-					}
-				}
+			topS := cSmall[i] - rv
+			if hw < 0.20 && rv < 145.0 && topS >= detailThr*2.5 && gNear4[i] >= topS*0.24 {
+				solidBody[i] = true
+				strokeInk[i] = true
+				continue
 			}
 
-			score := bestValley
-			if stepScore > score {
-				score = stepScore
+			topL := cLarge[i] - rv
+			if hw < 0.15 && rv < 118.0 && topL >= 46.0 && gNear4[i] >= 12.5 {
+				solidBody[i] = true
+				strokeInk[i] = true
+				chibiSeed = append(chibiSeed, i)
 			}
-			if score >= valleyThr || rawLv < inkBlack {
-				rawLine[idx] = true
-				if bestValley >= valleyThr*1.65 || rawLv < inkBlack*0.8 {
-					strongPeak[idx] = true
+		}
+	}
+
+	for len(chibiSeed) > 0 {
+		cur := chibiSeed[len(chibiSeed)-1]
+		chibiSeed = chibiSeed[:len(chibiSeed)-1]
+		cx, cy := cur%w, cur/w
+		for dy := -1; dy <= 1; dy++ {
+			ny := cy + dy
+			if ny < 4 || ny >= h-4 {
+				continue
+			}
+			for dx := -1; dx <= 1; dx++ {
+				nx := cx + dx
+				if nx < 4 || nx >= w-4 {
+					continue
+				}
+				ni := ny*w + nx
+				if !solidBody[ni] && !catchlight[ni] && htW[ni] < 0.18 && ls[ni] < 122.0 && (cLarge[ni]-ls[ni]) >= 34.0 {
+					solidBody[ni] = true
+					strokeInk[ni] = true
+					chibiSeed = append(chibiSeed, ni)
 				}
 			}
 		}
 	}
 
-	// 3. Connected-component micro-blob filter: strips JPEG mosquito crumbs & pre-existing micro-screentone dots
-	//    (< 28 px and short span < 8 px) while preserving genuine deliberate dots (beauty marks / nose dots with strongPeak
-	//    in an otherwise empty neighborhood) and all real elongated strokes!
-	visited := make([]bool, n)
-	queue := make([]int, 0, 256)
-	comp := make([]int, 0, 256)
-
-	// Quick integral count of rawLine to detect dense pre-existing halftone neighborhoods
-	intPre := make([]int, (h+1)*stride)
-	for y := 0; y < h; y++ {
-		rs := 0
-		for x := 0; x < w; x++ {
-			if rawLine[y*w+x] {
-				rs++
-			}
-			intPre[(y+1)*stride+x+1] = intPre[y*stride+x+1] + rs
-		}
-	}
-
+	visS := make([]bool, n)
+	qTmp := make([]int, 0, 256)
+	cTmp := make([]int, 0, 256)
 	for i := 0; i < n; i++ {
-		if !rawLine[i] || visited[i] {
+		if !solidBody[i] || visS[i] {
 			continue
 		}
-		visited[i] = true
-		queue = queue[:0]
-		comp = comp[:0]
-		queue = append(queue, i)
-		minX, maxX := i%w, i%w
-		minY, maxY := i/w, i/w
-		hasStrong := false
-
-		for len(queue) > 0 {
-			cur := queue[len(queue)-1]
-			queue = queue[:len(queue)-1]
-			comp = append(comp, cur)
-			if strongPeak[cur] {
-				hasStrong = true
-			}
+		visS[i] = true
+		qTmp = append(qTmp[:0], i)
+		cTmp = cTmp[:0]
+		for len(qTmp) > 0 {
+			cur := qTmp[len(qTmp)-1]
+			qTmp = qTmp[:len(qTmp)-1]
+			cTmp = append(cTmp, cur)
 			cx, cy := cur%w, cur/w
-			if cx < minX {
-				minX = cx
-			}
-			if cx > maxX {
-				maxX = cx
-			}
-			if cy < minY {
-				minY = cy
-			}
-			if cy > maxY {
-				maxY = cy
-			}
 			for dy := -1; dy <= 1; dy++ {
 				ny := cy + dy
 				if ny < 0 || ny >= h {
@@ -1343,202 +1573,735 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, valleyThr, inkBl
 						continue
 					}
 					ni := ny*w + nx
-					if rawLine[ni] && !visited[ni] {
+					if solidBody[ni] && !visS[ni] {
+						visS[ni] = true
+						qTmp = append(qTmp, ni)
+					}
+				}
+			}
+		}
+		if len(cTmp) < 16 {
+			for _, idx := range cTmp {
+				solidBody[idx] = false
+				strokeInk[idx] = false
+			}
+		}
+	}
+
+	bodyF := make([]float64, n)
+	for i, b := range solidBody {
+		if b {
+			bodyF[i] = 1.0
+		}
+	}
+	bodyBlur := gaussianBlurSep(bodyF, w, h, 0.95)
+	for i := 0; i < n; i++ {
+		solidBody[i] = !catchlight[i] && bodyBlur[i] >= 0.45
+	}
+
+	deepSolid := make([]bool, n)
+	for y := 2; y < h-2; y++ {
+		row := y * w
+		for x := 2; x < w-2; x++ {
+			if !solidBody[row+x] {
+				continue
+			}
+			allS := true
+			for dy := -2; dy <= 2 && allS; dy++ {
+				for dx := -2; dx <= 2; dx++ {
+					if !solidBody[(y+dy)*w+x+dx] {
+						allS = false
+						break
+					}
+				}
+			}
+			deepSolid[row+x] = allS
+		}
+	}
+
+	// 5. Coherent Directional Ridge (FDoG) + Path-Monotonic Perceptual Step-Edge Score
+	rawRidge := make([]float64, n)
+	rawStep := make([]float64, n)
+
+	for y := 11; y < h-11; y++ {
+		row := y * w
+		for x := 11; x < w-11; x++ {
+			i := row + x
+			if catchlight[i] || isPadSeam(x, y) || deepSolid[i] {
+				continue
+			}
+			fx, fy := float64(x), float64(y)
+			nx, ny := float64(nxArr[i]), float64(nyArr[i])
+			cf := float64(cohFine[i])
+			mc := float64(macroCoh[i])
+			hw := htW[i]
+
+			effCoh := cf*(1.0-hw) + math.Min(cf, mc*1.05)*hw
+
+			c0 := ls[i]
+			p1 := bilerpAt(ls, w, h, fx+1.6*nx, fy+1.6*ny)
+			m1 := bilerpAt(ls, w, h, fx-1.6*nx, fy-1.6*ny)
+			p2 := bilerpAt(ls, w, h, fx+3.0*nx, fy+3.0*ny)
+			m2 := bilerpAt(ls, w, h, fx-3.0*nx, fy-3.0*ny)
+			p3 := bilerpAt(ls, w, h, fx+4.6*nx, fy+4.6*ny)
+			m3 := bilerpAt(ls, w, h, fx-4.6*nx, fy-4.6*ny)
+
+			surr := 0.22*(p1+m1) + 0.18*(p2+m2) + 0.10*(p3+m3)
+			dog := surr - c0
+			sideP := math.Max(p1, math.Max(p2, p3))
+			sideM := math.Max(m1, math.Max(m2, m3))
+			symNarrow := math.Min(sideP, sideM) - c0
+
+			if dog > 0.8 && symNarrow > 1.2 {
+				pWide := bilerpAt(ls, w, h, fx+10.5*nx, fy+10.5*ny)
+				mWide := bilerpAt(ls, w, h, fx-10.5*nx, fy-10.5*ny)
+				symWide := math.Min(math.Max(sideP, pWide), math.Max(sideM, mWide)) - c0
+				ridgeFocus := clampFloat((symNarrow/(symWide+3.5)-0.36)/0.22, 0.0, 1.0)
+
+				cohBoost := clampFloat((effCoh-0.25)/0.32, 0.0, 1.0)
+				if hw > 0.25 && mc < 0.42 {
+					cohBoost = 0
+				}
+
+				tx, ty := -ny, nx
+				q1 := bilerpAt(ls, w, h, fx+2.8*tx, fy+2.8*ty)
+				q2 := bilerpAt(ls, w, h, fx-2.8*tx, fy-2.8*ty)
+				isoDot := math.Min(q1, q2) - c0
+				if isoDot > detailThr*1.25 && symNarrow > detailThr*1.25 && lAmb[i] > 190 && hw < 0.08 {
+					cohBoost = 1.0
+					ridgeFocus = 1.0
+				}
+
+				rawRidge[i] = math.Sqrt(dog*symNarrow) * ridgeFocus * cohBoost * (1.0 - 0.35*hw)
+			}
+
+			if effCoh > 0.32 && hw < 0.22 && !solidBody[i] {
+				var sL, sA, sB [7]float64
+				hasSolidNear := false
+				for k := -3; k <= 3; k++ {
+					offD := float64(k) * 1.6
+					sx, sy := fx+offD*nx, fy+offD*ny
+					sL[k+3] = bilerpAt(ls, w, h, sx, sy)
+					sA[k+3] = bilerpAt(cas, w, h, sx, sy)
+					sB[k+3] = bilerpAt(cbs, w, h, sx, sy)
+					ix, iy := int(math.Round(sx)), int(math.Round(sy))
+					if ix >= 0 && ix < w && iy >= 0 && iy < h {
+						ni := iy*w + ix
+						if solidBody[ni] || (cSmall[ni]-ls[ni]) > detailThr*1.35 {
+							hasSolidNear = true
+						}
+					}
+				}
+				for _, fd := range [2]float64{-6.5, 6.5} {
+					ix, iy := int(math.Round(fx+fd*nx)), int(math.Round(fy+fd*ny))
+					if ix >= 0 && ix < w && iy >= 0 && iy < h && solidBody[iy*w+ix] {
+						if sL[3] > 235 || math.Max(sL[2], sL[4]) > 240 {
+							hasSolidNear = true
+						}
+					}
+				}
+				if hasSolidNear {
+					continue
+				}
+
+				dlF, daF, dbF := sL[4]-sL[2], sA[4]-sA[2], sB[4]-sB[2]
+				gFine := math.Sqrt(dlF*dlF + 2.8*(daF*daF+dbF*dbF))
+
+				dlM, daM, dbM := sL[6]-sL[0], sA[6]-sA[0], sB[6]-sB[0]
+				gMid := math.Sqrt(dlM*dlM + 2.8*(daM*daM+dbM*dbM))
+
+				dlB := bilerpAt(ls, w, h, fx+9.5*nx, fy+9.5*ny) - bilerpAt(ls, w, h, fx-9.5*nx, fy-9.5*ny)
+				daB := bilerpAt(cas, w, h, fx+9.5*nx, fy+9.5*ny) - bilerpAt(cas, w, h, fx-9.5*nx, fy-9.5*ny)
+				dbB := bilerpAt(cbs, w, h, fx+9.5*nx, fy+9.5*ny) - bilerpAt(cbs, w, h, fx-9.5*nx, fy-9.5*ny)
+				gBokeh := math.Sqrt(dlB*dlB + 2.8*(daB*daB+dbB*dbB))
+
+				totalVar := 0.0
+				for k := 1; k <= 6; k++ {
+					ddL := sL[k] - sL[k-1]
+					ddA := sA[k] - sA[k-1]
+					ddB := sB[k] - sB[k-1]
+					totalVar += math.Sqrt(ddL*ddL + 2.8*(ddA*ddA+ddB*ddB))
+				}
+				monotonic := gMid / (totalVar + 1.8)
+				monoW := clampFloat((monotonic-0.70)/0.16, 0.0, 1.0)
+				if monoW <= 0 {
+					continue
+				}
+
+				gRef := math.Max(gMid, gBokeh*0.88)
+				sharpRatio := gFine / (gRef + 3.8)
+				focusW := clampFloat((sharpRatio-0.38)/0.20, 0.0, 1.0)
+				cohW := clampFloat((effCoh-0.32)/0.26, 0.0, 1.0)
+
+				if focusW > 0 && cohW > 0 {
+					rawStep[i] = gFine * 0.52 * monoW * focusW * cohW
+				}
+			}
+		}
+	}
+
+	// 6. Edge Tangent Flow (ETF) Streamline Integration (±5px curved walk)
+	flowRidge := make([]float64, n)
+	flowStep := make([]float64, n)
+	tWeights := [6]float64{1.0, 0.92, 0.76, 0.56, 0.36, 0.20}
+
+	for y := 8; y < h-8; y++ {
+		row := y * w
+		for x := 8; x < w-8; x++ {
+			i := row + x
+			if isPadSeam(x, y) || deepSolid[i] {
+				continue
+			}
+			accR := rawRidge[i] * tWeights[0]
+			accS := rawStep[i] * tWeights[0]
+			wSum := tWeights[0]
+
+			for dir := -1.0; dir <= 1.0; dir += 2.0 {
+				cx, cy := float64(x), float64(y)
+				ptx, pty := float64(-nyArr[i])*dir, float64(nxArr[i])*dir
+				for step := 1; step <= 5; step++ {
+					cx += ptx
+					cy += pty
+					ix, iy := int(math.Round(cx)), int(math.Round(cy))
+					if ix < 3 || ix >= w-3 || iy < 3 || iy >= h-3 {
+						break
+					}
+					wt := tWeights[step]
+					accR += bilerpAt(rawRidge, w, h, cx, cy) * wt
+					accS += bilerpAt(rawStep, w, h, cx, cy) * wt
+					wSum += wt
+
+					ni := iy*w + ix
+					ntx, nty := float64(-nyArr[ni]), float64(nxArr[ni])
+					if ntx*ptx+nty*pty < 0 {
+						ntx, nty = -ntx, -nty
+					}
+					ptx, pty = ntx, nty
+				}
+			}
+			flowRidge[i] = accR / wSum
+			flowStep[i] = accS / wSum
+		}
+	}
+
+	combScore := make([]float64, n)
+	for y := 8; y < h-8; y++ {
+		row := y * w
+		for x := 8; x < w-8; x++ {
+			i := row + x
+			fx, fy := float64(x), float64(y)
+			nx, ny := float64(nxArr[i]), float64(nyArr[i])
+
+			r0 := flowRidge[i]
+			rNear := r0
+			for _, d := range [3]float64{1.6, 3.2, 4.8} {
+				rp := bilerpAt(flowRidge, w, h, fx+d*nx, fy+d*ny)
+				rm := bilerpAt(flowRidge, w, h, fx-d*nx, fy-d*ny)
+				if rp > rNear {
+					rNear = rp
+				}
+				if rm > rNear {
+					rNear = rm
+				}
+			}
+			s0 := flowStep[i]
+			if rNear > detailThr*0.42 {
+				s0 = 0
+			}
+			if s0 > r0 {
+				combScore[i] = s0
+			} else {
+				combScore[i] = r0
+			}
+		}
+	}
+
+	// 7. 1D Subpixel Non-Maximum Suppression + Hysteresis + 14px Tangent Gap Bridging
+	skelPeak := make([]float64, n)
+	tLow := detailThr * 0.34
+	for y := 8; y < h-8; y++ {
+		row := y * w
+		for x := 8; x < w-8; x++ {
+			i := row + x
+			v := combScore[i]
+			if v < tLow || catchlight[i] || deepSolid[i] {
+				continue
+			}
+			fx, fy := float64(x), float64(y)
+			nx, ny := float64(nxArr[i]), float64(nyArr[i])
+			vp1 := bilerpAt(combScore, w, h, fx+1.2*nx, fy+1.2*ny)
+			vm1 := bilerpAt(combScore, w, h, fx-1.2*nx, fy-1.2*ny)
+			vp2 := bilerpAt(combScore, w, h, fx+2.3*nx, fy+2.3*ny)
+			vm2 := bilerpAt(combScore, w, h, fx-2.3*nx, fy-2.3*ny)
+			if v >= vp1 && v >= vm1 && v >= vp2*0.97 && v >= vm2*0.97 {
+				skelPeak[i] = v
+			}
+		}
+	}
+
+	skel := make([]bool, n)
+	queue := make([]int, 0, 4096)
+	for i := 0; i < n; i++ {
+		if skelPeak[i] >= detailThr*(1.0+0.35*htW[i]) {
+			skel[i] = true
+			queue = append(queue, i)
+		}
+	}
+	for len(queue) > 0 {
+		cur := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		cx, cy := cur%w, cur/w
+		for dy := -1; dy <= 1; dy++ {
+			ny := cy + dy
+			if ny < 1 || ny >= h-1 {
+				continue
+			}
+			for dx := -1; dx <= 1; dx++ {
+				if dx == 0 && dy == 0 {
+					continue
+				}
+				nx := cx + dx
+				if nx < 1 || nx >= w-1 {
+					continue
+				}
+				ni := ny*w + nx
+				if !skel[ni] && skelPeak[ni] >= tLow*(1.0+0.5*htW[ni]) {
+					skel[ni] = true
+					queue = append(queue, ni)
+				}
+			}
+		}
+	}
+
+	var endpoints []int
+	for y := 8; y < h-8; y++ {
+		row := y * w
+		for x := 8; x < w-8; x++ {
+			i := row + x
+			if !skel[i] {
+				continue
+			}
+			nb := 0
+			for dy := -1; dy <= 1; dy++ {
+				for dx := -1; dx <= 1; dx++ {
+					if (dx != 0 || dy != 0) && (skel[(y+dy)*w+x+dx] || solidBody[(y+dy)*w+x+dx]) {
+						nb++
+					}
+				}
+			}
+			if nb == 1 {
+				endpoints = append(endpoints, i)
+			}
+		}
+	}
+	for _, ep := range endpoints {
+		ex, ey := ep%w, ep/w
+		prevX, prevY := ex, ey
+		curX, curY := ex, ey
+		for step := 0; step < 3; step++ {
+			found := false
+			for dy := -1; dy <= 1 && !found; dy++ {
+				for dx := -1; dx <= 1 && !found; dx++ {
+					if dx == 0 && dy == 0 {
+						continue
+					}
+					nx2, ny2 := curX+dx, curY+dy
+					if nx2 == prevX && ny2 == prevY {
+						continue
+					}
+					if skel[ny2*w+nx2] || solidBody[ny2*w+nx2] {
+						prevX, prevY = curX, curY
+						curX, curY = nx2, ny2
+						found = true
+					}
+				}
+			}
+			if !found {
+				break
+			}
+		}
+		tx, ty := float64(ex-curX), float64(ey-curY)
+		tlen := math.Sqrt(tx*tx + ty*ty)
+		if tlen > 0.5 {
+			tx /= tlen
+			ty /= tlen
+		} else {
+			tx, ty = float64(-nyArr[ep]), float64(nxArr[ep])
+		}
+
+		bestDist := 9999
+		bestIdx := -1
+		for dy := -14; dy <= 14; dy++ {
+			ty2 := ey + dy
+			if ty2 < 4 || ty2 >= h-4 {
+				continue
+			}
+			for dx := -14; dx <= 14; dx++ {
+				d2 := dx*dx + dy*dy
+				if d2 < 4 || d2 > 196 {
+					continue
+				}
+				tx2 := ex + dx
+				if tx2 < 4 || tx2 >= w-4 {
+					continue
+				}
+				dist := math.Sqrt(float64(d2))
+				cosA := (float64(dx)*tx + float64(dy)*ty) / dist
+				minCos := 0.75
+				if dist > 8.0 {
+					minCos = 0.86
+				}
+				if cosA < minCos {
+					continue
+				}
+				ni := ty2*w + tx2
+				if skel[ni] || solidBody[ni] {
+					if dist > 7.0 && skel[ni] {
+						ttx, tty := float64(-nyArr[ni]), float64(nxArr[ni])
+						if math.Abs((float64(dx)*ttx+float64(dy)*tty)/dist) < 0.75 {
+							continue
+						}
+					}
+					if d2 < bestDist {
+						bestDist = d2
+						bestIdx = ni
+					}
+				}
+			}
+		}
+		if bestIdx >= 0 {
+			bx, by := bestIdx%w, bestIdx/w
+			steps := maxInt(int(math.Abs(float64(bx-ex))), int(math.Abs(float64(by-ey))))
+			for s := 1; s < steps; s++ {
+				mx := ex + int(math.Round(float64((bx-ex)*s)/float64(steps)))
+				my := ey + int(math.Round(float64((by-ey)*s)/float64(steps)))
+				mi := my*w + mx
+				if !catchlight[mi] && !isPadSeam(mx, my) {
+					skel[mi] = true
+					if skelPeak[mi] < detailThr*0.85 {
+						skelPeak[mi] = detailThr * 0.85
+					}
+				}
+			}
+		}
+	}
+
+	// 8. Prune tiny isolated chaff twigs (< 18px) unless touching solidBody or deliberate strong facial dot
+	visited := make([]bool, n)
+	comp := make([]int, 0, 256)
+	for i := 0; i < n; i++ {
+		if !skel[i] || visited[i] {
+			continue
+		}
+		visited[i] = true
+		queue = append(queue[:0], i)
+		comp = comp[:0]
+		touchesSolid := false
+		maxP := 0.0
+		minX, maxX := i%w, i%w
+		minY, maxY := i/w, i/w
+
+		for len(queue) > 0 {
+			cur := queue[len(queue)-1]
+			queue = queue[:len(queue)-1]
+			comp = append(comp, cur)
+			if skelPeak[cur] > maxP {
+				maxP = skelPeak[cur]
+			}
+			cx, cy := cur%w, cur/w
+			minX, maxX = minInt(minX, cx), maxInt(maxX, cx)
+			minY, maxY = minInt(minY, cy), maxInt(maxY, cy)
+			for dy := -1; dy <= 1; dy++ {
+				ny := cy + dy
+				if ny < 0 || ny >= h {
+					continue
+				}
+				for dx := -1; dx <= 1; dx++ {
+					if dx == 0 && dy == 0 {
+						continue
+					}
+					nx := cx + dx
+					if nx < 0 || nx >= w {
+						continue
+					}
+					ni := ny*w + nx
+					if solidBody[ni] {
+						touchesSolid = true
+					}
+					if skel[ni] && !visited[ni] {
 						visited[ni] = true
 						queue = append(queue, ni)
 					}
 				}
 			}
 		}
-
-		area := len(comp)
 		span := maxInt(maxX-minX+1, maxY-minY+1)
-		if area < 5 {
-			for _, idx := range comp {
-				rawLine[idx] = false
-			}
-		} else if area < 44 && span < 10 {
-			// Keep deliberate isolated facial dots (nose dot / beauty mark sitting alone in clean white face),
-			// while wiping out clustered JPEG mosquito crumbs & pre-existing halftone grain!
+		if !touchesSolid && len(comp) < 18 && span < 15 {
 			cx, cy := (minX+maxX)/2, (minY+maxY)/2
-			wx0, wx1 := maxInt(0, cx-18), minInt(w-1, cx+18)
-			wy0, wy1 := maxInt(0, cy-18), minInt(h-1, cy+18)
-			nearCnt := intPre[(wy1+1)*stride+wx1+1] - intPre[wy0*stride+wx1+1] - intPre[(wy1+1)*stride+wx0] + intPre[wy0*stride+wx0]
-			otherPixels := nearCnt - area
-			keep := (otherPixels == 0 && area >= 6) || (hasStrong && otherPixels <= 8 && area >= 12)
-			if !keep {
+			isCleanDot := maxP >= detailThr*1.45 && lAmb[cy*w+cx] > 195 && ls[cy*w+cx] < 185 && htW[cy*w+cx] < 0.08
+			if !isCleanDot {
 				for _, idx := range comp {
-					rawLine[idx] = false
+					skel[idx] = false
 				}
 			}
 		}
 	}
 
-	// 4. Density-adaptive smart bolding via integral image of cleaned rawLine
-	intRaw := make([]int, (h+1)*stride)
-	for y := 0; y < h; y++ {
-		rs := 0
-		for x := 0; x < w; x++ {
-			if rawLine[y*w+x] {
-				rs++
-			}
-			intRaw[(y+1)*stride+x+1] = intRaw[y*stride+x+1] + rs
-		}
+	// 9. Subpixel SVG-Capsule Stroke Rendering (constant width at all angles + tapered free tips)
+	tipDist := make([]uint8, n)
+	for i := range tipDist {
+		tipDist[i] = 10
 	}
-
-	boldLine := make([]bool, n)
-	copy(boldLine, rawLine)
-
-	if maxBold > 0 {
-		const denRad = 6 // 13x13 neighborhood for local ink density
-		for y := 0; y < h; y++ {
-			row := y * w
-			dy0, dy1 := maxInt(0, y-denRad), minInt(h-1, y+denRad)
-			for x := 0; x < w; x++ {
-				if !rawLine[row+x] {
-					continue
-				}
-				dx0, dx1 := maxInt(0, x-denRad), minInt(w-1, x+denRad)
-				dArea := (dx1 - dx0 + 1) * (dy1 - dy0 + 1)
-				cnt := intRaw[(dy1+1)*stride+dx1+1] - intRaw[dy0*stride+dx1+1] - intRaw[(dy1+1)*stride+dx0] + intRaw[dy0*stride+dx0]
-				density := float64(cnt) / float64(dArea)
-
-				r := 0
-				if density <= 0.16 {
-					r = maxBold
-				} else if density < 0.30 {
-					r = minInt(1, maxBold)
-				}
-				if r <= 0 {
-					continue
-				}
-				r2 := r*r + 1
-				for oy := -r; oy <= r; oy++ {
-					ny := y + oy
-					if ny < 0 || ny >= h {
-						continue
-					}
-					nrow := ny * w
-					for ox := -r; ox <= r; ox++ {
-						if ox*ox+oy*oy > r2 {
-							continue
-						}
-						nx := x + ox
-						if nx >= 0 && nx < w && !catchlight[nrow+nx] {
-							boldLine[nrow+nx] = true
-						}
-					}
-				}
-			}
-		}
-	}
-
-	// 1-pass anti-jaggy curve smoothing
-	smoothed := make([]bool, n)
-	copy(smoothed, boldLine)
+	epQ := make([]int, 0, 512)
 	for y := 1; y < h-1; y++ {
 		row := y * w
 		for x := 1; x < w-1; x++ {
-			idx := row + x
-			if catchlight[idx] {
-				smoothed[idx] = false
+			i := row + x
+			if !skel[i] {
 				continue
 			}
-			if !boldLine[idx] {
-				nb := 0
-				for dy := -1; dy <= 1; dy++ {
-					for dx := -1; dx <= 1; dx++ {
-						if (dx != 0 || dy != 0) && boldLine[(y+dy)*w+x+dx] {
-							nb++
-						}
+			nb := 0
+			hasSolid := false
+			for dy := -1; dy <= 1; dy++ {
+				for dx := -1; dx <= 1; dx++ {
+					if dx == 0 && dy == 0 {
+						continue
+					}
+					ni := (y+dy)*w + x + dx
+					if skel[ni] {
+						nb++
+					}
+					if solidBody[ni] {
+						hasSolid = true
 					}
 				}
-				if nb >= 6 {
-					smoothed[idx] = true
+			}
+			if nb <= 1 && !hasSolid {
+				tipDist[i] = 0
+				epQ = append(epQ, i)
+			}
+		}
+	}
+	for head := 0; head < len(epQ); head++ {
+		cur := epQ[head]
+		d := tipDist[cur]
+		if d >= 3 {
+			continue
+		}
+		cx, cy := cur%w, cur/w
+		for dy := -1; dy <= 1; dy++ {
+			for dx := -1; dx <= 1; dx++ {
+				ni := (cy+dy)*w + cx + dx
+				if skel[ni] && tipDist[ni] > d+1 {
+					tipDist[ni] = d + 1
+					epQ = append(epQ, ni)
 				}
 			}
 		}
 	}
-	boldLine = smoothed
 
-	if !useTone {
-		return boldLine
+	smoothPeak := make([]float64, n)
+	for y := 1; y < h-1; y++ {
+		row := y * w
+		for x := 1; x < w-1; x++ {
+			i := row + x
+			if !skel[i] {
+				continue
+			}
+			sumP := skelPeak[i] * 2.0
+			cntP := 2.0
+			for dy := -1; dy <= 1; dy++ {
+				for dx := -1; dx <= 1; dx++ {
+					if (dx != 0 || dy != 0) && skel[(y+dy)*w+x+dx] {
+						sumP += skelPeak[(y+dy)*w+x+dx]
+						cntP += 1.0
+					}
+				}
+			}
+			smoothPeak[i] = sumP / cntP
+		}
 	}
 
-	// 5. 45-degree rotated manga screentone with non-line isolated tone estimation & 2px white line-breathing halo
-	intBold := make([]int, (h+1)*stride)
-	intToneSum := make([]float64, (h+1)*stride)
-	intToneCnt := make([]int, (h+1)*stride)
+	baseR := 1.32
+	strongR := 1.68
+	switch boldLevel {
+	case 0:
+		baseR, strongR = 0.90, 1.15
+	case 1:
+		baseR, strongR = 1.12, 1.42
+	case 2:
+		baseR, strongR = 1.32, 1.68
+	default:
+		baseR, strongR = 1.58, 2.02
+	}
+
+	inkField := make([]float32, n)
+	stampDisk := func(cx, cy, rad float64) {
+		x0 := maxInt(0, int(math.Floor(cx-rad-0.6)))
+		x1 := minInt(w-1, int(math.Ceil(cx+rad+0.6)))
+		y0 := maxInt(0, int(math.Floor(cy-rad-0.6)))
+		y1 := minInt(h-1, int(math.Ceil(cy+rad+0.6)))
+		for py := y0; py <= y1; py++ {
+			dy := float64(py) - cy
+			row := py * w
+			for px := x0; px <= x1; px++ {
+				dx := float64(px) - cx
+				cov := float32(rad + 0.5 - math.Sqrt(dx*dx+dy*dy))
+				if cov > inkField[row+px] {
+					inkField[row+px] = cov
+				}
+			}
+		}
+	}
+
+	for y := 1; y < h-1; y++ {
+		row := y * w
+		for x := 1; x < w-1; x++ {
+			i := row + x
+			if !skel[i] {
+				continue
+			}
+			t := clampFloat((smoothPeak[i]-detailThr)/(detailThr*2.2), 0.0, 1.0)
+			rad := baseR + t*(strongR-baseR)
+			if tipDist[i] < 3 {
+				rad *= 0.58 + 0.14*float64(tipDist[i])
+			}
+			fx, fy := float64(x), float64(y)
+			stampDisk(fx, fy, rad)
+			for _, d := range [4][2]int{{1, 1}, {-1, 1}, {1, 0}, {0, 1}} {
+				nx2, ny2 := x+d[0], y+d[1]
+				if skel[ny2*w+nx2] {
+					stampDisk(fx+0.5*float64(d[0]), fy+0.5*float64(d[1]), rad)
+				}
+			}
+		}
+	}
+
+	inkOut := make([]bool, n)
+	haloMask := make([]bool, n)
+	for i := 0; i < n; i++ {
+		if catchlight[i] {
+			continue
+		}
+		if solidBody[i] {
+			inkOut[i] = true
+			if strokeInk[i] {
+				haloMask[i] = true
+			}
+		}
+		if inkField[i] >= 0.5 {
+			inkOut[i] = true
+			haloMask[i] = true
+		}
+	}
+
+	if !useTone {
+		return inkOut
+	}
+
+	// 10. Ink-Excluded Surface Tone Estimation + Full-Hierarchy 45° Manga Screentone
+	out := make([]bool, n)
+	copy(out, inkOut)
+
+	inkFringe := make([]bool, n)
 	for y := 0; y < h; y++ {
-		rb, rCnt := 0, 0
-		rSum := 0.0
+		row := y * w
+		for x := 0; x < w; x++ {
+			if !inkOut[row+x] {
+				continue
+			}
+			for dy := -2; dy <= 2; dy++ {
+				ny := y + dy
+				if ny < 0 || ny >= h {
+					continue
+				}
+				for dx := -2; dx <= 2; dx++ {
+					nx := x + dx
+					if nx >= 0 && nx < w {
+						inkFringe[ny*w+nx] = true
+					}
+				}
+			}
+		}
+	}
+
+	stride := w + 1
+	intHalo := make([]int, (h+1)*stride)
+	intTSum := make([]float64, (h+1)*stride)
+	intTCnt := make([]int, (h+1)*stride)
+
+	for y := 0; y < h; y++ {
+		rh, rc := 0, 0
+		rs := 0.0
 		for x := 0; x < w; x++ {
 			idx := y*w + x
-			if boldLine[idx] {
-				rb++
+			if haloMask[idx] {
+				rh++
 			}
-			if !rawLine[idx] {
-				rSum += clean[idx]
-				rCnt++
+			if !inkFringe[idx] {
+				rs += ls[idx]
+				rc++
 			}
 			cur := (y+1)*stride + x + 1
 			prev := y*stride + x + 1
-			intBold[cur] = intBold[prev] + rb
-			intToneSum[cur] = intToneSum[prev] + rSum
-			intToneCnt[cur] = intToneCnt[prev] + rCnt
+			intHalo[cur] = intHalo[prev] + rh
+			intTSum[cur] = intTSum[prev] + rs
+			intTCnt[cur] = intTCnt[prev] + rc
 		}
 	}
 
-	out := make([]bool, n)
-	copy(out, boldLine)
-
-	const (
-		toneWin  = 6 // 13x13 window smoothly averages over any pre-existing manga screentone
-		haloRad  = 2 // 2px white breathing halo around ink lines
-		invSqrt2 = 0.7071067811865475
-	)
+	const invSqrt2 = 0.7071067811865475
 	freq := (2.0 * math.Pi) / pitch
-	toneSpan := math.Max(20.0, toneCutoff-inkBlack)
+	toneLow := inkBlack * 0.85
+	toneSpan := math.Max(30.0, toneCutoff-toneLow)
 
 	for y := 0; y < h; y++ {
 		row := y * w
-		hy0, hy1 := maxInt(0, y-haloRad), minInt(h-1, y+haloRad)
-		ty0, ty1 := maxInt(0, y-toneWin), minInt(h-1, y+toneWin)
+		hy0, hy1 := maxInt(0, y-1), minInt(h-1, y+1)
+		ty0, ty1 := maxInt(0, y-5), minInt(h-1, y+5)
 		for x := 0; x < w; x++ {
 			idx := row + x
-			if boldLine[idx] || catchlight[idx] {
-				continue
-			}
-			hx0, hx1 := maxInt(0, x-haloRad), minInt(w-1, x+haloRad)
-			nearInk := intBold[(hy1+1)*stride+hx1+1] - intBold[hy0*stride+hx1+1] - intBold[(hy1+1)*stride+hx0] + intBold[hy0*stride+hx0]
-			if nearInk > 0 {
+			if inkOut[idx] || catchlight[idx] {
 				continue
 			}
 
-			tx0, tx1 := maxInt(0, x-toneWin), minInt(w-1, x+toneWin)
-			cnt := intToneCnt[(ty1+1)*stride+tx1+1] - intToneCnt[ty0*stride+tx1+1] - intToneCnt[(ty1+1)*stride+tx0] + intToneCnt[ty0*stride+tx0]
-			var regionLuma float64
+			tx0, tx1 := maxInt(0, x-5), minInt(w-1, x+5)
+			cnt := intTCnt[(ty1+1)*stride+tx1+1] - intTCnt[ty0*stride+tx1+1] - intTCnt[(ty1+1)*stride+tx0] + intTCnt[ty0*stride+tx0]
+			var surfL float64
 			if cnt > 0 {
-				s := intToneSum[(ty1+1)*stride+tx1+1] - intToneSum[ty0*stride+tx1+1] - intToneSum[(ty1+1)*stride+tx0] + intToneSum[ty0*stride+tx0]
-				regionLuma = s / float64(cnt)
+				s := intTSum[(ty1+1)*stride+tx1+1] - intTSum[ty0*stride+tx1+1] - intTSum[(ty1+1)*stride+tx0] + intTSum[ty0*stride+tx0]
+				surfL = s / float64(cnt)
 			} else {
-				regionLuma = clean[idx]
+				surfL = ls[idx]
 			}
 
-			if regionLuma >= toneCutoff {
+			if surfL > 125.0 {
+				hx0, hx1 := maxInt(0, x-1), minInt(w-1, x+1)
+				nearHalo := intHalo[(hy1+1)*stride+hx1+1] - intHalo[hy0*stride+hx1+1] - intHalo[(hy1+1)*stride+hx0] + intHalo[hy0*stride+hx0]
+				if nearHalo > 0 {
+					continue
+				}
+			}
+
+			chroma := math.Abs(cas[idx]) + math.Abs(cbs[idx])
+			effCutoff := toneCutoff
+			if chroma < 3.8 && htW[idx] < 0.15 {
+				effCutoff = math.Min(toneCutoff, 224.0)
+			}
+			if surfL >= effCutoff {
 				continue
 			}
 
-			darkness := (toneCutoff - regionLuma) / toneSpan
-			if darkness <= 0.05 {
+			t := clampFloat((effCutoff-surfL)/toneSpan, 0.0, 1.0)
+			tCurve := math.Pow(t, 1.12)
+			if tCurve < 0.030 {
 				continue
 			}
-			// Airy manga screentone duty cycle [0.22 .. 0.54]:
-			// >=0.22 guarantees >=3x3 printable thermal dot core (no 1px dust);
-			// <=0.54 prevents heavy dark checkerboards so characters pop cleanly!
-			duty := 0.22 + darkness*0.32
-			if duty > 0.54 {
-				duty = 0.54
+
+			duty := 0.075 + tCurve*0.84
+			if duty > 0.90 {
+				out[idx] = true
+				continue
 			}
 
 			fx, fy := float64(x), float64(y)

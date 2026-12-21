@@ -366,30 +366,30 @@
         <!-- 自研日漫原画参数 -->
         <div class="controls-pane" id="paneManga">
           <div class="slider">
-            <div class="lab"><span>线条细节阈值（越小浅色发丝越多）</span><span class="val" id="mgDetVal">15</span></div>
-            <input type="range" id="mgDet" min="7" max="32" step="1" value="15" oninput="onTone()">
+            <div class="lab"><span>线条细节阈值（越小浅色发丝/补边越丰富）</span><span class="val" id="mgDetVal">10</span></div>
+            <input type="range" id="mgDet" min="6" max="24" step="1" value="10" oninput="onTone()">
           </div>
           <div class="slider">
-            <div class="lab"><span>智能防断墨控粗（五官自动防糊）</span><span class="val" id="mgBoldVal">2 px</span></div>
+            <div class="lab"><span>胶囊笔刷粗细（全角度匀滑收尖）</span><span class="val" id="mgBoldVal">2 档</span></div>
             <input type="range" id="mgBold" min="0" max="3" step="1" value="2" oninput="onTone()">
           </div>
           <div class="slider">
-            <div class="lab"><span>墨黑实填（保留眼神光）</span><span class="val" id="mgInkVal">64</span></div>
-            <input type="range" id="mgInk" min="0" max="115" step="2" value="64" oninput="onTone()">
+            <div class="lab"><span>墨黑实填（保留眼神光）</span><span class="val" id="mgInkVal">62</span></div>
+            <input type="range" id="mgInk" min="0" max="115" step="2" value="62" oninput="onTone()">
           </div>
           <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
             <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600">
               <input type="checkbox" id="mgToneChk" checked onchange="onTone()">
-              45° 日漫斜网点（带 2px 撞线留白圈）
+              45° 全阶深浅日漫斜网点
             </label>
             <div id="mgToneBox" style="margin-top:8px">
               <div class="slider">
-                <div class="lab"><span>网点起灰范围</span><span class="val" id="mgCutVal">223</span></div>
-                <input type="range" id="mgCut" min="140" max="238" step="2" value="223" oninput="onTone()">
+                <div class="lab"><span>网点起灰范围</span><span class="val" id="mgCutVal">236</span></div>
+                <input type="range" id="mgCut" min="150" max="244" step="2" value="236" oninput="onTone()">
               </div>
               <div class="slider">
-                <div class="lab"><span>斜网点间距（推荐 10px）</span><span class="val" id="mgPitchVal">10 px</span></div>
-                <input type="range" id="mgPitch" min="7" max="16" step="1" value="10" oninput="onTone()">
+                <div class="lab"><span>斜网点间距（推荐 9px）</span><span class="val" id="mgPitchVal">9 px</span></div>
+                <input type="range" id="mgPitch" min="7" max="15" step="1" value="9" oninput="onTone()">
               </div>
             </div>
           </div>
@@ -611,7 +611,7 @@ const N = window.MixueNative;
 function defaultTone(mode) {
   return {
     toneMode: mode || 'manga',
-    mangaDetail: 15, mangaBold: 2, mangaInkBlack: 64, mangaTone: true, mangaToneCut: 223, mangaPitch: 10,
+    mangaDetail: 10, mangaBold: 2, mangaInkBlack: 62, mangaTone: true, mangaToneCut: 236, mangaPitch: 9,
     threshold: 170, binBold: 1, density: 6, pattern: 'circle',
     lo: 65, hi: 235, gamma: 0.85, sharpen: 0.60, thermalScale: 3, atkBold: 0,
     sketchRad: 15, sketchK: 0.20, edgeBoost: 0.55, sketchBold: 2,
@@ -676,7 +676,7 @@ function syncUI() {
   $('#binBoldBox').style.display = t.toneMode === 'binary' ? 'block' : 'none';
 
   $('#mgDet').value = t.mangaDetail; $('#mgDetVal').textContent = t.mangaDetail;
-  $('#mgBold').value = t.mangaBold; $('#mgBoldVal').textContent = t.mangaBold + ' px';
+  $('#mgBold').value = t.mangaBold; $('#mgBoldVal').textContent = t.mangaBold + ' 档';
   $('#mgInk').value = t.mangaInkBlack; $('#mgInkVal').textContent = t.mangaInkBlack;
   $('#mgToneChk').checked = !!t.mangaTone;
   $('#mgToneBox').style.display = t.mangaTone ? 'block' : 'none';
