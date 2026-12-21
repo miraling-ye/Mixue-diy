@@ -46,6 +46,12 @@ type Options struct {
 	XDoGEps       float64 // XDoG threshold (130..235, default 195)
 	DarkFill      float64 // Solid black preservation cutoff for XDoG (0..130, default 58)
 	EdgeLock      float64 // Sobel edge darkening for Blue-Noise mode (0..1.2, default 0.45)
+	MangaDetail   float64 // MangaInk valley threshold (8..45, lower = more fine lines, default 18)
+	MangaInkBlack float64 // MangaInk solid ink fill cutoff (0..110, default 52)
+	MangaBold     int     // MangaInk density-adaptive max bolding (0..3, default 2)
+	MangaTone     bool    // Enable 45-degree rotated manga screentone with line-halo guard
+	MangaToneCut  float64 // Screentone white cutoff (120..235, default 192)
+	MangaPitch    float64 // 45-degree screentone pitch in px (7..18, default 10)
 }
 
 // DefaultOptions returns the recommended thermal-calibrated Atkinson preset.
@@ -97,6 +103,18 @@ var Presets = map[string]Options{
 		Fit: "contain", Trim: true, Mode: "sketch",
 		SketchRad: 15, SketchK: 0.20, EdgeBoost: 0.55, StrokeBold: 2, Despeckle: true,
 		SketchTone: true, SketchToneCut: 195, SketchDotSize: 9, SketchDotPat: "circle",
+	},
+	"manga": {
+		// Custom MangaInk v4 engine: bilateral pre-denoise + 5-scale symmetric valley + 2px-stride step contour + smart bolding + 45° airy screentone.
+		Fit: "contain", Trim: true, Mode: "manga",
+		MangaDetail: 15.0, MangaInkBlack: 64.0, MangaBold: 2,
+		MangaTone: true, MangaToneCut: 223.0, MangaPitch: 10.0,
+	},
+	"manga_line": {
+		// Pure MangaInk v4 line art + solid darks (no halftone dots).
+		Fit: "contain", Trim: true, Mode: "manga",
+		MangaDetail: 15.0, MangaInkBlack: 64.0, MangaBold: 2,
+		MangaTone: false, MangaToneCut: 223.0, MangaPitch: 10.0,
 	},
 	"xdog": {
 		// Normalized Ratio-XDoG (illumination-invariant Gaussian contour extraction) + solid dark fill + thermal bolding.
@@ -199,6 +217,8 @@ func ToStrictBytes(src image.Image, opts Options) ([]byte, error) {
 		blackMask = DotMatrixMask(luma, Width, Height, opts.Density, float64(opts.Threshold), opts.Pattern)
 	case "sketch":
 		blackMask = SketchMask(luma, Width, Height, opts.SketchRad, opts.SketchK, opts.EdgeBoost)
+	case "manga":
+		blackMask = MangaInkMask(canvas, luma, Width, Height, opts.MangaDetail, opts.MangaInkBlack, opts.MangaBold, opts.MangaTone, opts.MangaToneCut, opts.MangaPitch)
 	case "xdog":
 		blackMask = XDoGMask(luma, Width, Height, opts.XDoGSigma, opts.XDoGSharp, opts.XDoGEps, opts.DarkFill)
 	case "bluenoise":
@@ -1090,4 +1110,445 @@ func BlueNoiseMask(luma []float64, w, h, scale int, level string, lo, hi, gamma,
 		return UpscaleMaskNearest(smallMask, ww, wh, w, h, scale)
 	}
 	return smallMask
+}
+
+// MangaInkMask is our custom-built manga conversion engine tailored for 203 DPI thermal cup stickers:
+//  1. Full-resolution 900x1230 RGB color-aware narrow valley detector (captures equal-luminance color boundaries
+//     and fine anime strokes without triggering on soft cheek/forehead gradients).
+//  2. Solid manga ink layer with eye-catchlight highlight protection.
+//  3. Density-adaptive smart bolding: thickens sparse thin outer contours (+2px) so thermal printing never drops
+//     them, while keeping high-density regions (eyes, eyelashes, lace, brooches) at 0px dilation so they never blob.
+//  4. Non-line isolated tone estimation + 45-degree rotated cosine manga screentone + 2px white line-breathing halo
+//     + minimum printable dot-core clamp (eliminates cheek tone bleed and 1px unprintable dust).
+func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, valleyThr, inkBlack float64, maxBold int, useTone bool, toneCutoff, pitch float64) []bool {
+	if valleyThr <= 2 {
+		valleyThr = 15.0
+	}
+	if inkBlack < 0 {
+		inkBlack = 64.0
+	}
+	if maxBold < 0 {
+		maxBold = 0
+	} else if maxBold > 3 {
+		maxBold = 3
+	}
+	if toneCutoff <= 60 || toneCutoff > 248 {
+		toneCutoff = 223.0
+	}
+	if pitch < 6 {
+		pitch = 10.0
+	}
+
+	n := w * h
+	stride := w + 1
+
+	// 1. Edge-preserving 5x5 bilateral pre-filter: wipes out JPEG 8x8 mosquito ringing
+	//    and upscaling artifacts while keeping real anime strokes razor-sharp.
+	clean := make([]float64, n)
+	const rangeSigma2 = 2.0 * 26.0 * 26.0
+	var spWeight = [5][5]float64{
+		{0.25, 0.5, 0.6, 0.5, 0.25},
+		{0.5, 0.85, 1.0, 0.85, 0.5},
+		{0.6, 1.0, 1.2, 1.0, 0.6},
+		{0.5, 0.85, 1.0, 0.85, 0.5},
+		{0.25, 0.5, 0.6, 0.5, 0.25},
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			c := luma[y*w+x]
+			wSum, vSum := 0.0, 0.0
+			for dy := -2; dy <= 2; dy++ {
+				ny := y + dy
+				if ny < 0 {
+					ny = 0
+				} else if ny >= h {
+					ny = h - 1
+				}
+				row := ny * w
+				for dx := -2; dx <= 2; dx++ {
+					nx := x + dx
+					if nx < 0 {
+						nx = 0
+					} else if nx >= w {
+						nx = w - 1
+					}
+					v := luma[row+nx]
+					diff := v - c
+					wt := spWeight[dy+2][dx+2] * math.Exp(-(diff*diff)/rangeSigma2)
+					wSum += wt
+					vSum += wt * v
+				}
+			}
+			clean[y*w+x] = vSum / wSum
+		}
+	}
+
+	// Gaussian smooth (sigma=1.35) of bilateral-cleaned luma turns upscaled low-res JPEG staircases into smooth vector curves
+	smooth := gaussianBlurSep(clean, w, h, 1.35)
+
+	// 2. Multi-scale 4-directional Symmetric Valley Detector (radii 2..16 covers 1px hair strands up to 32px thick chibi strokes!)
+	rawLine := make([]bool, n)
+	strongPeak := make([]bool, n)
+	catchlight := make([]bool, n)
+
+	dirs := [4][2]int{{1, 0}, {0, 1}, {1, 1}, {1, -1}}
+	radii := [5]int{2, 4, 7, 11, 16}
+
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			idx := y*w + x
+			lv := smooth[idx]
+			rawLv := clean[idx]
+
+			// Eye catchlight guard: bright local sparkle next to dark pupil
+			if rawLv >= 178 && x > 2 && x < w-3 && y > 2 && y < h-3 {
+				minNb := 255.0
+				for dy := -2; dy <= 2; dy += 2 {
+					for dx := -2; dx <= 2; dx += 2 {
+						if v := clean[(y+dy)*w+x+dx]; v < minNb {
+							minNb = v
+						}
+					}
+				}
+				if minNb < inkBlack+25 && (rawLv-minNb) > 55 {
+					catchlight[idx] = true
+					continue
+				}
+			}
+
+			// Multi-scale symmetric valley response across 4 orientations
+			bestValley := 0.0
+			for _, r := range radii {
+				for _, d := range dirs {
+					dx, dy := d[0]*r, d[1]*r
+					x1, y1 := x-dx, y-dy
+					x2, y2 := x+dx, y+dy
+					if x1 < 0 || x1 >= w || y1 < 0 || y1 >= h || x2 < 0 || x2 >= w || y2 < 0 || y2 >= h {
+						continue
+					}
+					v1 := smooth[y1*w+x1]
+					v2 := smooth[y2*w+x2]
+					smallerSide := v1
+					if v2 < smallerSide {
+						smallerSide = v2
+					}
+					val := smallerSide - lv
+					if val > bestValley {
+						bestValley = val
+					}
+				}
+			}
+
+			// Thin localized step-edge & RGB color-difference contour across 2px stride (captures anti-aliased
+			// boundaries like white cat ears against pastel background without creating double-lines!)
+			stepScore := 0.0
+			if x > 2 && x < w-3 && y > 2 && y < h-3 {
+				gx := clean[y*w+x+2] - clean[y*w+x-2]
+				gy := clean[(y+2)*w+x] - clean[(y-2)*w+x]
+				grad2 := math.Sqrt(gx*gx + gy*gy)
+				lap2 := (clean[y*w+x-2]+clean[y*w+x+2]+clean[(y-2)*w+x]+clean[(y+2)*w+x])*0.25 - rawLv
+				if lap2 > 2.2 && grad2 > valleyThr*1.6 {
+					stepScore = grad2 * 0.46
+				}
+				if canvas != nil {
+					oL := canvas.PixOffset(x-2, y)
+					oR := canvas.PixOffset(x+2, y)
+					oU := canvas.PixOffset(x, y-2)
+					oD := canvas.PixOffset(x, y+2)
+					dr := math.Abs(float64(canvas.Pix[oR])-float64(canvas.Pix[oL])) + math.Abs(float64(canvas.Pix[oD])-float64(canvas.Pix[oU]))
+					dg := math.Abs(float64(canvas.Pix[oR+1])-float64(canvas.Pix[oL+1])) + math.Abs(float64(canvas.Pix[oD+1])-float64(canvas.Pix[oU+1]))
+					db := math.Abs(float64(canvas.Pix[oR+2])-float64(canvas.Pix[oL+2])) + math.Abs(float64(canvas.Pix[oD+2])-float64(canvas.Pix[oU+2]))
+					maxC := math.Max(dr, math.Max(dg, db)) * 0.35
+					if lap2 > 1.5 && maxC > stepScore {
+						stepScore = maxC * 0.55
+					}
+				}
+			}
+
+			score := bestValley
+			if stepScore > score {
+				score = stepScore
+			}
+			if score >= valleyThr || rawLv < inkBlack {
+				rawLine[idx] = true
+				if bestValley >= valleyThr*1.65 || rawLv < inkBlack*0.8 {
+					strongPeak[idx] = true
+				}
+			}
+		}
+	}
+
+	// 3. Connected-component micro-blob filter: strips JPEG mosquito crumbs & pre-existing micro-screentone dots
+	//    (< 28 px and short span < 8 px) while preserving genuine deliberate dots (beauty marks / nose dots with strongPeak
+	//    in an otherwise empty neighborhood) and all real elongated strokes!
+	visited := make([]bool, n)
+	queue := make([]int, 0, 256)
+	comp := make([]int, 0, 256)
+
+	// Quick integral count of rawLine to detect dense pre-existing halftone neighborhoods
+	intPre := make([]int, (h+1)*stride)
+	for y := 0; y < h; y++ {
+		rs := 0
+		for x := 0; x < w; x++ {
+			if rawLine[y*w+x] {
+				rs++
+			}
+			intPre[(y+1)*stride+x+1] = intPre[y*stride+x+1] + rs
+		}
+	}
+
+	for i := 0; i < n; i++ {
+		if !rawLine[i] || visited[i] {
+			continue
+		}
+		visited[i] = true
+		queue = queue[:0]
+		comp = comp[:0]
+		queue = append(queue, i)
+		minX, maxX := i%w, i%w
+		minY, maxY := i/w, i/w
+		hasStrong := false
+
+		for len(queue) > 0 {
+			cur := queue[len(queue)-1]
+			queue = queue[:len(queue)-1]
+			comp = append(comp, cur)
+			if strongPeak[cur] {
+				hasStrong = true
+			}
+			cx, cy := cur%w, cur/w
+			if cx < minX {
+				minX = cx
+			}
+			if cx > maxX {
+				maxX = cx
+			}
+			if cy < minY {
+				minY = cy
+			}
+			if cy > maxY {
+				maxY = cy
+			}
+			for dy := -1; dy <= 1; dy++ {
+				ny := cy + dy
+				if ny < 0 || ny >= h {
+					continue
+				}
+				for dx := -1; dx <= 1; dx++ {
+					if dx == 0 && dy == 0 {
+						continue
+					}
+					nx := cx + dx
+					if nx < 0 || nx >= w {
+						continue
+					}
+					ni := ny*w + nx
+					if rawLine[ni] && !visited[ni] {
+						visited[ni] = true
+						queue = append(queue, ni)
+					}
+				}
+			}
+		}
+
+		area := len(comp)
+		span := maxInt(maxX-minX+1, maxY-minY+1)
+		if area < 5 {
+			for _, idx := range comp {
+				rawLine[idx] = false
+			}
+		} else if area < 44 && span < 10 {
+			// Keep deliberate isolated facial dots (nose dot / beauty mark sitting alone in clean white face),
+			// while wiping out clustered JPEG mosquito crumbs & pre-existing halftone grain!
+			cx, cy := (minX+maxX)/2, (minY+maxY)/2
+			wx0, wx1 := maxInt(0, cx-18), minInt(w-1, cx+18)
+			wy0, wy1 := maxInt(0, cy-18), minInt(h-1, cy+18)
+			nearCnt := intPre[(wy1+1)*stride+wx1+1] - intPre[wy0*stride+wx1+1] - intPre[(wy1+1)*stride+wx0] + intPre[wy0*stride+wx0]
+			otherPixels := nearCnt - area
+			keep := (otherPixels == 0 && area >= 6) || (hasStrong && otherPixels <= 8 && area >= 12)
+			if !keep {
+				for _, idx := range comp {
+					rawLine[idx] = false
+				}
+			}
+		}
+	}
+
+	// 4. Density-adaptive smart bolding via integral image of cleaned rawLine
+	intRaw := make([]int, (h+1)*stride)
+	for y := 0; y < h; y++ {
+		rs := 0
+		for x := 0; x < w; x++ {
+			if rawLine[y*w+x] {
+				rs++
+			}
+			intRaw[(y+1)*stride+x+1] = intRaw[y*stride+x+1] + rs
+		}
+	}
+
+	boldLine := make([]bool, n)
+	copy(boldLine, rawLine)
+
+	if maxBold > 0 {
+		const denRad = 6 // 13x13 neighborhood for local ink density
+		for y := 0; y < h; y++ {
+			row := y * w
+			dy0, dy1 := maxInt(0, y-denRad), minInt(h-1, y+denRad)
+			for x := 0; x < w; x++ {
+				if !rawLine[row+x] {
+					continue
+				}
+				dx0, dx1 := maxInt(0, x-denRad), minInt(w-1, x+denRad)
+				dArea := (dx1 - dx0 + 1) * (dy1 - dy0 + 1)
+				cnt := intRaw[(dy1+1)*stride+dx1+1] - intRaw[dy0*stride+dx1+1] - intRaw[(dy1+1)*stride+dx0] + intRaw[dy0*stride+dx0]
+				density := float64(cnt) / float64(dArea)
+
+				r := 0
+				if density <= 0.16 {
+					r = maxBold
+				} else if density < 0.30 {
+					r = minInt(1, maxBold)
+				}
+				if r <= 0 {
+					continue
+				}
+				r2 := r*r + 1
+				for oy := -r; oy <= r; oy++ {
+					ny := y + oy
+					if ny < 0 || ny >= h {
+						continue
+					}
+					nrow := ny * w
+					for ox := -r; ox <= r; ox++ {
+						if ox*ox+oy*oy > r2 {
+							continue
+						}
+						nx := x + ox
+						if nx >= 0 && nx < w && !catchlight[nrow+nx] {
+							boldLine[nrow+nx] = true
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// 1-pass anti-jaggy curve smoothing
+	smoothed := make([]bool, n)
+	copy(smoothed, boldLine)
+	for y := 1; y < h-1; y++ {
+		row := y * w
+		for x := 1; x < w-1; x++ {
+			idx := row + x
+			if catchlight[idx] {
+				smoothed[idx] = false
+				continue
+			}
+			if !boldLine[idx] {
+				nb := 0
+				for dy := -1; dy <= 1; dy++ {
+					for dx := -1; dx <= 1; dx++ {
+						if (dx != 0 || dy != 0) && boldLine[(y+dy)*w+x+dx] {
+							nb++
+						}
+					}
+				}
+				if nb >= 6 {
+					smoothed[idx] = true
+				}
+			}
+		}
+	}
+	boldLine = smoothed
+
+	if !useTone {
+		return boldLine
+	}
+
+	// 5. 45-degree rotated manga screentone with non-line isolated tone estimation & 2px white line-breathing halo
+	intBold := make([]int, (h+1)*stride)
+	intToneSum := make([]float64, (h+1)*stride)
+	intToneCnt := make([]int, (h+1)*stride)
+	for y := 0; y < h; y++ {
+		rb, rCnt := 0, 0
+		rSum := 0.0
+		for x := 0; x < w; x++ {
+			idx := y*w + x
+			if boldLine[idx] {
+				rb++
+			}
+			if !rawLine[idx] {
+				rSum += clean[idx]
+				rCnt++
+			}
+			cur := (y+1)*stride + x + 1
+			prev := y*stride + x + 1
+			intBold[cur] = intBold[prev] + rb
+			intToneSum[cur] = intToneSum[prev] + rSum
+			intToneCnt[cur] = intToneCnt[prev] + rCnt
+		}
+	}
+
+	out := make([]bool, n)
+	copy(out, boldLine)
+
+	const (
+		toneWin  = 6 // 13x13 window smoothly averages over any pre-existing manga screentone
+		haloRad  = 2 // 2px white breathing halo around ink lines
+		invSqrt2 = 0.7071067811865475
+	)
+	freq := (2.0 * math.Pi) / pitch
+	toneSpan := math.Max(20.0, toneCutoff-inkBlack)
+
+	for y := 0; y < h; y++ {
+		row := y * w
+		hy0, hy1 := maxInt(0, y-haloRad), minInt(h-1, y+haloRad)
+		ty0, ty1 := maxInt(0, y-toneWin), minInt(h-1, y+toneWin)
+		for x := 0; x < w; x++ {
+			idx := row + x
+			if boldLine[idx] || catchlight[idx] {
+				continue
+			}
+			hx0, hx1 := maxInt(0, x-haloRad), minInt(w-1, x+haloRad)
+			nearInk := intBold[(hy1+1)*stride+hx1+1] - intBold[hy0*stride+hx1+1] - intBold[(hy1+1)*stride+hx0] + intBold[hy0*stride+hx0]
+			if nearInk > 0 {
+				continue
+			}
+
+			tx0, tx1 := maxInt(0, x-toneWin), minInt(w-1, x+toneWin)
+			cnt := intToneCnt[(ty1+1)*stride+tx1+1] - intToneCnt[ty0*stride+tx1+1] - intToneCnt[(ty1+1)*stride+tx0] + intToneCnt[ty0*stride+tx0]
+			var regionLuma float64
+			if cnt > 0 {
+				s := intToneSum[(ty1+1)*stride+tx1+1] - intToneSum[ty0*stride+tx1+1] - intToneSum[(ty1+1)*stride+tx0] + intToneSum[ty0*stride+tx0]
+				regionLuma = s / float64(cnt)
+			} else {
+				regionLuma = clean[idx]
+			}
+
+			if regionLuma >= toneCutoff {
+				continue
+			}
+
+			darkness := (toneCutoff - regionLuma) / toneSpan
+			if darkness <= 0.05 {
+				continue
+			}
+			// Airy manga screentone duty cycle [0.22 .. 0.54]:
+			// >=0.22 guarantees >=3x3 printable thermal dot core (no 1px dust);
+			// <=0.54 prevents heavy dark checkerboards so characters pop cleanly!
+			duty := 0.22 + darkness*0.32
+			if duty > 0.54 {
+				duty = 0.54
+			}
+
+			fx, fy := float64(x), float64(y)
+			u := (fx + fy) * invSqrt2
+			v := (fx - fy) * invSqrt2
+			spot := 0.5 - 0.25*(math.Cos(freq*u)+math.Cos(freq*v))
+			if spot < duty {
+				out[idx] = true
+			}
+		}
+	}
+	return out
 }

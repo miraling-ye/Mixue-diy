@@ -520,6 +520,325 @@
     writeBinaryMask(img, mask, invert);
   }
 
+  /* ---------- 7. 自研日漫原画引擎（MangaInk v4） ----------
+   * 1) 双边保边去噪（清除低清图放大后的 JPEG 蚊式噪点与锯齿）
+   * 2) 5 尺度四向对称窄谷检测 + 2px 跨距全彩边界（浅色白发丝不丢、厚重 Q 版粗线不空心、无双线伪影）
+   * 3) 连通域面积与邻域净化（剔除废点与旧网点残渣，自动保留脸上独立美人痣/鼻尖点与瞳孔眼神光）
+   * 4) 密度自适应智能控粗（细外轮廓自动加粗防热敏断墨，五官/睫毛/蕾丝高密度区自动 0 加粗绝不糊团）
+   * 5) 非线稿隔离测灰 + 2px 撞线留白呼吸圈 + 45° 正统日漫旋转斜网点（零脸颊溢灰、零 1px 废点）
+   */
+  var bilateralRangeLUT = (function () {
+    var lut = new Float32Array(256);
+    var s2 = 2.0 * 26.0 * 26.0;
+    for (var d = 0; d < 256; d++) lut[d] = Math.exp(-(d * d) / s2);
+    return lut;
+  })();
+
+  function bilateralClean5x5(luma, w, h) {
+    var n = w * h;
+    var sp = [0.45, 0.85, 1.1, 0.85, 0.45];
+    var tmp = new Float32Array(n);
+    for (var y = 0; y < h; y++) {
+      var row = y * w;
+      for (var x = 0; x < w; x++) {
+        var c = luma[row + x], ws = 0, vs = 0;
+        for (var k = -2; k <= 2; k++) {
+          var nx = x + k; if (nx < 0) nx = 0; else if (nx >= w) nx = w - 1;
+          var v = luma[row + nx];
+          var diff = Math.abs(v - c) | 0; if (diff > 255) diff = 255;
+          var wt = sp[k + 2] * bilateralRangeLUT[diff];
+          ws += wt; vs += wt * v;
+        }
+        tmp[row + x] = vs / ws;
+      }
+    }
+    var out = new Float32Array(n);
+    for (var y2 = 0; y2 < h; y2++) {
+      var row2 = y2 * w;
+      for (var x2 = 0; x2 < w; x2++) {
+        var c2 = tmp[row2 + x2], ws2 = 0, vs2 = 0;
+        for (var k2 = -2; k2 <= 2; k2++) {
+          var ny = y2 + k2; if (ny < 0) ny = 0; else if (ny >= h) ny = h - 1;
+          var v2 = tmp[ny * w + x2];
+          var diff2 = Math.abs(v2 - c2) | 0; if (diff2 > 255) diff2 = 255;
+          var wt2 = sp[k2 + 2] * bilateralRangeLUT[diff2];
+          ws2 += wt2; vs2 += wt2 * v2;
+        }
+        out[row2 + x2] = vs2 / ws2;
+      }
+    }
+    return out;
+  }
+
+  function applyMangaInk(img, valleyThr, inkBlack, maxBold, useTone, toneCutoff, pitch, invert) {
+    var w = img.width, h = img.height, n = w * h, stride = w + 1;
+    var rgba = img.data;
+    var vThr = (valleyThr > 2) ? valleyThr : 15.0;
+    var iBlk = (inkBlack >= 0) ? inkBlack : 64.0;
+    var mBold = Math.max(0, Math.min(3, Math.round(maxBold !== undefined ? maxBold : 2)));
+    var tCut = (toneCutoff > 60 && toneCutoff <= 248) ? toneCutoff : 223.0;
+    var tPitch = (pitch >= 6) ? pitch : 10.0;
+
+    var rawLuma = extractLuma(img);
+    var clean = bilateralClean5x5(rawLuma, w, h);
+    var smooth = gaussianBlurSep(clean, w, h, 1.35);
+
+    var rawLine = new Uint8Array(n);
+    var strongPeak = new Uint8Array(n);
+    var catchlight = new Uint8Array(n);
+
+    var dirs = [[1, 0], [0, 1], [1, 1], [1, -1]];
+    var radii = [2, 4, 7, 11, 16];
+
+    for (var y = 0; y < h; y++) {
+      var yw = y * w;
+      var inMargin = (y > 2 && y < h - 3);
+      for (var x = 0; x < w; x++) {
+        var idx = yw + x;
+        var lv = smooth[idx];
+        var rawLv = clean[idx];
+
+        // 瞳孔眼神光保护
+        if (rawLv >= 178 && inMargin && x > 2 && x < w - 3) {
+          var minNb = 255;
+          for (var dy = -2; dy <= 2; dy += 2) {
+            var rnb = (y + dy) * w;
+            for (var dx = -2; dx <= 2; dx += 2) {
+              var vv = clean[rnb + x + dx];
+              if (vv < minNb) minNb = vv;
+            }
+          }
+          if (minNb < iBlk + 25 && (rawLv - minNb) > 55) {
+            catchlight[idx] = 1;
+            continue;
+          }
+        }
+
+        // 5 尺度四向对称窄谷检测
+        var bestValley = 0;
+        for (var ri = 0; ri < 5; ri++) {
+          var r = radii[ri];
+          for (var di = 0; di < 4; di++) {
+            var ddx = dirs[di][0] * r, ddy = dirs[di][1] * r;
+            var x1 = x - ddx, y1 = y - ddy, x2 = x + ddx, y2 = y + ddy;
+            if (x1 < 0 || x1 >= w || y1 < 0 || y1 >= h || x2 < 0 || x2 >= w || y2 < 0 || y2 >= h) continue;
+            var v1 = smooth[y1 * w + x1], v2 = smooth[y2 * w + x2];
+            var val = (v1 < v2 ? v1 : v2) - lv;
+            if (val > bestValley) bestValley = val;
+          }
+        }
+
+        // 2px 跨距抗锯齿阶跃轮廓 + 全彩异色边界检测
+        var stepScore = 0;
+        if (inMargin && x > 2 && x < w - 3) {
+          var gx = clean[yw + x + 2] - clean[yw + x - 2];
+          var gy = clean[(y + 2) * w + x] - clean[(y - 2) * w + x];
+          var grad2 = Math.sqrt(gx * gx + gy * gy);
+          var lap2 = (clean[yw + x - 2] + clean[yw + x + 2] + clean[(y - 2) * w + x] + clean[(y + 2) * w + x]) * 0.25 - rawLv;
+          if (lap2 > 2.2 && grad2 > vThr * 1.6) {
+            stepScore = grad2 * 0.46;
+          }
+          var oL = (yw + x - 2) * 4, oR = (yw + x + 2) * 4;
+          var oU = ((y - 2) * w + x) * 4, oD = ((y + 2) * w + x) * 4;
+          var dr = Math.abs(rgba[oR] - rgba[oL]) + Math.abs(rgba[oD] - rgba[oU]);
+          var dg = Math.abs(rgba[oR + 1] - rgba[oL + 1]) + Math.abs(rgba[oD + 1] - rgba[oU + 1]);
+          var db = Math.abs(rgba[oR + 2] - rgba[oL + 2]) + Math.abs(rgba[oD + 2] - rgba[oU + 2]);
+          var maxC = Math.max(dr, dg, db) * 0.35;
+          if (lap2 > 1.5 && maxC > stepScore) {
+            stepScore = maxC * 0.55;
+          }
+        }
+
+        var score = bestValley > stepScore ? bestValley : stepScore;
+        if (score >= vThr || rawLv < iBlk) {
+          rawLine[idx] = 1;
+          if (bestValley >= vThr * 1.65 || rawLv < iBlk * 0.8) strongPeak[idx] = 1;
+        }
+      }
+    }
+
+    // 连通域微斑净化（剔除 JPEG 残渣与旧网点微粒，保留干净脸部独立美人痣/鼻尖点）
+    var intPre = new Int32Array((h + 1) * stride);
+    for (var yp = 0; yp < h; yp++) {
+      var rsp = 0, ypw = yp * w, cRow = (yp + 1) * stride, pRow = yp * stride;
+      for (var xp = 0; xp < w; xp++) {
+        rsp += rawLine[ypw + xp];
+        intPre[cRow + xp + 1] = intPre[pRow + xp + 1] + rsp;
+      }
+    }
+    var visited = new Uint8Array(n);
+    var queue = new Int32Array(4096);
+    var comp = [];
+    for (var i = 0; i < n; i++) {
+      if (!rawLine[i] || visited[i]) continue;
+      visited[i] = 1;
+      var qHead = 0, qTail = 0;
+      queue[qTail++] = i;
+      comp.length = 0;
+      var minX = i % w, maxX = minX, minY = (i / w) | 0, maxY = minY, hasStrong = false;
+      while (qHead < qTail) {
+        var cur = queue[qHead++];
+        comp.push(cur);
+        if (strongPeak[cur]) hasStrong = true;
+        var cx = cur % w, cy = (cur / w) | 0;
+        if (cx < minX) minX = cx; if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy; if (cy > maxY) maxY = cy;
+        for (var oy = -1; oy <= 1; oy++) {
+          var ny = cy + oy; if (ny < 0 || ny >= h) continue;
+          var nyw = ny * w;
+          for (var ox = -1; ox <= 1; ox++) {
+            if (ox === 0 && oy === 0) continue;
+            var nx = cx + ox; if (nx < 0 || nx >= w) continue;
+            var ni = nyw + nx;
+            if (rawLine[ni] && !visited[ni]) {
+              visited[ni] = 1;
+              if (qTail >= queue.length) {
+                var bigger = new Int32Array(queue.length * 2);
+                bigger.set(queue);
+                queue = bigger;
+              }
+              queue[qTail++] = ni;
+            }
+          }
+        }
+      }
+      var area = comp.length;
+      var span = Math.max(maxX - minX + 1, maxY - minY + 1);
+      if (area < 5) {
+        for (var ci = 0; ci < area; ci++) rawLine[comp[ci]] = 0;
+      } else if (area < 44 && span < 10) {
+        var mcx = (minX + maxX) >> 1, mcy = (minY + maxY) >> 1;
+        var wx0 = Math.max(0, mcx - 18), wx1 = Math.min(w - 1, mcx + 18);
+        var wy0 = Math.max(0, mcy - 18), wy1 = Math.min(h - 1, mcy + 18);
+        var nearCnt = intPre[(wy1 + 1) * stride + wx1 + 1] - intPre[wy0 * stride + wx1 + 1]
+                    - intPre[(wy1 + 1) * stride + wx0] + intPre[wy0 * stride + wx0];
+        var otherPx = nearCnt - area;
+        var keep = (otherPx === 0 && area >= 6) || (hasStrong && otherPx <= 8 && area >= 12);
+        if (!keep) {
+          for (var cj = 0; cj < area; cj++) rawLine[comp[cj]] = 0;
+        }
+      }
+    }
+
+    // 密度自适应智能控粗（细外轮廓加粗防断墨，五官/睫毛/蕾丝高密度区 0 加粗）
+    var intRaw = new Int32Array((h + 1) * stride);
+    for (var yr = 0; yr < h; yr++) {
+      var rsr = 0, yrw = yr * w, cr = (yr + 1) * stride, pr = yr * stride;
+      for (var xr = 0; xr < w; xr++) {
+        rsr += rawLine[yrw + xr];
+        intRaw[cr + xr + 1] = intRaw[pr + xr + 1] + rsr;
+      }
+    }
+    var boldLine = new Uint8Array(rawLine);
+    if (mBold > 0) {
+      var denRad = 6;
+      for (var yb = 0; yb < h; yb++) {
+        var ybw = yb * w;
+        var dy0 = Math.max(0, yb - denRad), dy1 = Math.min(h - 1, yb + denRad);
+        for (var xb = 0; xb < w; xb++) {
+          if (!rawLine[ybw + xb]) continue;
+          var dx0 = Math.max(0, xb - denRad), dx1 = Math.min(w - 1, xb + denRad);
+          var dArea = (dx1 - dx0 + 1) * (dy1 - dy0 + 1);
+          var cnt = intRaw[(dy1 + 1) * stride + dx1 + 1] - intRaw[dy0 * stride + dx1 + 1]
+                  - intRaw[(dy1 + 1) * stride + dx0] + intRaw[dy0 * stride + dx0];
+          var den = cnt / dArea;
+          var rad = 0;
+          if (den <= 0.16) rad = mBold;
+          else if (den < 0.30) rad = mBold < 1 ? mBold : 1;
+          if (rad <= 0) continue;
+          var r2 = rad * rad + 1;
+          for (var by = -rad; by <= rad; by++) {
+            var nby = yb + by; if (nby < 0 || nby >= h) continue;
+            var nbw = nby * w;
+            for (var bx = -rad; bx <= rad; bx++) {
+              if (bx * bx + by * by > r2) continue;
+              var nbx = xb + bx;
+              if (nbx >= 0 && nbx < w && !catchlight[nbw + nbx]) boldLine[nbw + nbx] = 1;
+            }
+          }
+        }
+      }
+    }
+
+    // 曲线填孔抗锯齿平滑
+    var smoothed = new Uint8Array(boldLine);
+    for (var ys = 1; ys < h - 1; ys++) {
+      var ysw = ys * w;
+      for (var xs = 1; xs < w - 1; xs++) {
+        var sIdx = ysw + xs;
+        if (catchlight[sIdx]) { smoothed[sIdx] = 0; continue; }
+        if (!boldLine[sIdx]) {
+          var nb = boldLine[sIdx - w - 1] + boldLine[sIdx - w] + boldLine[sIdx - w + 1]
+                 + boldLine[sIdx - 1] + boldLine[sIdx + 1]
+                 + boldLine[sIdx + w - 1] + boldLine[sIdx + w] + boldLine[sIdx + w + 1];
+          if (nb >= 6) smoothed[sIdx] = 1;
+        }
+      }
+    }
+    boldLine = smoothed;
+
+    if (!useTone) {
+      writeBinaryMask(img, boldLine, invert);
+      return;
+    }
+
+    // 45° 正统日漫旋转网点 + 非线稿隔离测灰 + 2px 撞线留白呼吸圈
+    var intBold = new Int32Array((h + 1) * stride);
+    var intToneSum = new Float64Array((h + 1) * stride);
+    var intToneCnt = new Int32Array((h + 1) * stride);
+    for (var yt = 0; yt < h; yt++) {
+      var rb = 0, rCnt = 0, rSum = 0, ytw = yt * w;
+      var ctRow = (yt + 1) * stride, ptRow = yt * stride;
+      for (var xt = 0; xt < w; xt++) {
+        var tidx = ytw + xt;
+        if (boldLine[tidx]) rb++;
+        if (!rawLine[tidx]) { rSum += clean[tidx]; rCnt++; }
+        intBold[ctRow + xt + 1] = intBold[ptRow + xt + 1] + rb;
+        intToneSum[ctRow + xt + 1] = intToneSum[ptRow + xt + 1] + rSum;
+        intToneCnt[ctRow + xt + 1] = intToneCnt[ptRow + xt + 1] + rCnt;
+      }
+    }
+
+    var out = new Uint8Array(boldLine);
+    var toneWin = 6, haloRad = 2, invSqrt2 = 0.7071067811865475;
+    var freq = (2.0 * Math.PI) / tPitch;
+    var toneSpan = Math.max(20.0, tCut - iBlk);
+
+    for (var yo = 0; yo < h; yo++) {
+      var yow = yo * w;
+      var hy0 = Math.max(0, yo - haloRad), hy1 = Math.min(h - 1, yo + haloRad);
+      var ty0 = Math.max(0, yo - toneWin), ty1 = Math.min(h - 1, yo + toneWin);
+      for (var xo = 0; xo < w; xo++) {
+        var oidx = yow + xo;
+        if (boldLine[oidx] || catchlight[oidx]) continue;
+
+        var hx0 = Math.max(0, xo - haloRad), hx1 = Math.min(w - 1, xo + haloRad);
+        var nearInk = intBold[(hy1 + 1) * stride + hx1 + 1] - intBold[hy0 * stride + hx1 + 1]
+                    - intBold[(hy1 + 1) * stride + hx0] + intBold[hy0 * stride + hx0];
+        if (nearInk > 0) continue;
+
+        var tx0 = Math.max(0, xo - toneWin), tx1 = Math.min(w - 1, xo + toneWin);
+        var tcnt = intToneCnt[(ty1 + 1) * stride + tx1 + 1] - intToneCnt[ty0 * stride + tx1 + 1]
+                 - intToneCnt[(ty1 + 1) * stride + tx0] + intToneCnt[ty0 * stride + tx0];
+        var regionLuma = tcnt > 0
+          ? (intToneSum[(ty1 + 1) * stride + tx1 + 1] - intToneSum[ty0 * stride + tx1 + 1]
+           - intToneSum[(ty1 + 1) * stride + tx0] + intToneSum[ty0 * stride + tx0]) / tcnt
+          : clean[oidx];
+
+        if (regionLuma >= tCut) continue;
+        var darkness = (tCut - regionLuma) / toneSpan;
+        if (darkness <= 0.05) continue;
+        var duty = 0.22 + darkness * 0.32;
+        if (duty > 0.54) duty = 0.54;
+
+        var u = (xo + yo) * invSqrt2, v = (xo - yo) * invSqrt2;
+        var spot = 0.5 - 0.25 * (Math.cos(freq * u) + Math.cos(freq * v));
+        if (spot < duty) out[oidx] = 1;
+      }
+    }
+    writeBinaryMask(img, out, invert);
+  }
+
   /* ---------- 大津法自动阈值 ---------- */
   function luminanceHistogram(img) {
     var hist = new Uint32Array(256);
@@ -613,7 +932,10 @@
     var src = framedPixels(image, view);
     var out = new ImageData(new Uint8ClampedArray(src.data), CUP_WIDTH, CUP_HEIGHT);
     var inv = !!tone.invert;
-    if (tone.toneMode === "binary") {
+    if (tone.toneMode === "manga") {
+      applyMangaInk(out, tone.mangaDetail, tone.mangaInkBlack, tone.mangaBold,
+        tone.mangaTone, tone.mangaToneCut, tone.mangaPitch, inv);
+    } else if (tone.toneMode === "binary") {
       applyBinaryThreshold(out, tone.threshold, tone.binBold, inv);
     } else if (tone.toneMode === "dots") {
       applyDotMatrix(out, tone.density, tone.threshold, tone.pattern, inv);

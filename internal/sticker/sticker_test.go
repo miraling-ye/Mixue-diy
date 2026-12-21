@@ -163,8 +163,8 @@ func TestToStrictBytesAndFormats(t *testing.T) {
 		t.Fatalf("sketch_tone format check failed: %v", notes)
 	}
 
-	// 9. XDoG & Blue-Noise must pass strict 1-bit format check
-	for _, pname := range []string{"xdog", "bluenoise"} {
+	// 9. MangaInk, XDoG & Blue-Noise must pass strict 1-bit format check
+	for _, pname := range []string{"manga", "manga_line", "xdog", "bluenoise"} {
 		o := Presets[pname]
 		o.Fit = "stretch"
 		o.Trim = false

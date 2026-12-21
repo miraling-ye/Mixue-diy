@@ -339,14 +339,14 @@
       <!-- Tab 1: 调图 -->
       <div id="tabEdit">
         <div class="mode-bar">
-          <button class="mode-pill" id="modeXdog" onclick="setMode('xdog')">
-            XDoG精修<span class="sub">新·推荐</span>
+          <button class="mode-pill" id="modeManga" onclick="setMode('manga')">
+            日漫原画<span class="sub">自研·推荐</span>
           </button>
           <button class="mode-pill" id="modeSketch" onclick="setMode('sketch')">
-            智能线稿<span class="sub">推荐</span>
+            智能线稿<span class="sub">纯线稿</span>
           </button>
           <button class="mode-pill" id="modeBluenoise" onclick="setMode('bluenoise')">
-            蓝噪声<span class="sub">新·照片</span>
+            蓝噪声<span class="sub">照片风</span>
           </button>
           <button class="mode-pill" id="modeAtkinson" onclick="setMode('atkinson')">
             Atkinson<span class="sub">3×灰阶</span>
@@ -360,32 +360,38 @@
         </div>
 
         <p class="tip-bar">
-          提示：门店热敏精度有限，<strong>线条太细可能会打印成空白或断线</strong>，建议用「XDoG精修」或「智能线稿」并保持线条加粗。
+          提示：门店热敏精度有限，<strong>线条太细可能会打印成空白</strong>；「日漫原画」会自动加粗细外轮廓，并保护五官细节不糊团。
         </p>
 
-        <!-- XDoG 漫画精修参数 -->
-        <div class="controls-pane" id="paneXdog">
+        <!-- 自研日漫原画参数 -->
+        <div class="controls-pane" id="paneManga">
           <div class="slider">
-            <div class="lab"><span>线条加粗（推荐 1~2px）</span><span class="val" id="xdBoldVal">1 px</span></div>
-            <input type="range" id="xdBold" min="0" max="3" step="1" value="1" oninput="onTone()">
+            <div class="lab"><span>线条细节阈值（越小浅色发丝越多）</span><span class="val" id="mgDetVal">15</span></div>
+            <input type="range" id="mgDet" min="7" max="32" step="1" value="15" oninput="onTone()">
           </div>
           <div class="slider">
-            <div class="lab"><span>轮廓灵敏度</span><span class="val" id="xdEpsVal">92</span></div>
-            <input type="range" id="xdEps" min="78" max="98" step="1" value="92" oninput="onTone()">
+            <div class="lab"><span>智能防断墨控粗（五官自动防糊）</span><span class="val" id="mgBoldVal">2 px</span></div>
+            <input type="range" id="mgBold" min="0" max="3" step="1" value="2" oninput="onTone()">
           </div>
           <div class="slider">
-            <div class="lab"><span>笔触粗细 (Sigma)</span><span class="val" id="xdSigVal">1.25</span></div>
-            <input type="range" id="xdSig" min="0.6" max="2.4" step="0.05" value="1.25" oninput="onTone()">
-          </div>
-          <div class="slider">
-            <div class="lab"><span>实黑暗部保留</span><span class="val" id="xdDarkVal">52</span></div>
-            <input type="range" id="xdDark" min="0" max="130" step="2" value="52" oninput="onTone()">
+            <div class="lab"><span>墨黑实填（保留眼神光）</span><span class="val" id="mgInkVal">64</span></div>
+            <input type="range" id="mgInk" min="0" max="115" step="2" value="64" oninput="onTone()">
           </div>
           <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
             <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600">
-              <input type="checkbox" id="xdToneChk" onchange="onTone()">
-              叠加漫画点阵灰度
+              <input type="checkbox" id="mgToneChk" checked onchange="onTone()">
+              45° 日漫斜网点（带 2px 撞线留白圈）
             </label>
+            <div id="mgToneBox" style="margin-top:8px">
+              <div class="slider">
+                <div class="lab"><span>网点起灰范围</span><span class="val" id="mgCutVal">223</span></div>
+                <input type="range" id="mgCut" min="140" max="238" step="2" value="223" oninput="onTone()">
+              </div>
+              <div class="slider">
+                <div class="lab"><span>斜网点间距（推荐 10px）</span><span class="val" id="mgPitchVal">10 px</span></div>
+                <input type="range" id="mgPitch" min="7" max="16" step="1" value="10" oninput="onTone()">
+              </div>
+            </div>
           </div>
         </div>
 
@@ -604,7 +610,8 @@ const N = window.MixueNative;
 
 function defaultTone(mode) {
   return {
-    toneMode: mode || 'xdog',
+    toneMode: mode || 'manga',
+    mangaDetail: 15, mangaBold: 2, mangaInkBlack: 64, mangaTone: true, mangaToneCut: 223, mangaPitch: 10,
     threshold: 170, binBold: 1, density: 6, pattern: 'circle',
     lo: 65, hi: 235, gamma: 0.85, sharpen: 0.60, thermalScale: 3, atkBold: 0,
     sketchRad: 15, sketchK: 0.20, edgeBoost: 0.55, sketchBold: 2,
@@ -617,7 +624,7 @@ function defaultTone(mode) {
 
 let state = {
   image: null, imageName: null,
-  tone: defaultTone('xdog'),
+  tone: defaultTone('manga'),
   view: { fit: 'contain', rotate: 0, offsetX: 0, offsetY: 0, zoom: 1 },
   comparing: false,
   tab: 'edit',
@@ -659,8 +666,8 @@ function toggleExpand() {
 
 function syncUI() {
   const t = state.tone;
-  ['Xdog', 'Sketch', 'Bluenoise', 'Atkinson', 'Binary', 'Dots'].forEach(k => $('#mode' + k).classList.toggle('on', t.toneMode === k.toLowerCase()));
-  $('#paneXdog').style.display = t.toneMode === 'xdog' ? 'block' : 'none';
+  ['Manga', 'Sketch', 'Bluenoise', 'Atkinson', 'Binary', 'Dots'].forEach(k => $('#mode' + k).classList.toggle('on', t.toneMode === k.toLowerCase()));
+  $('#paneManga').style.display = t.toneMode === 'manga' ? 'block' : 'none';
   $('#paneBluenoise').style.display = t.toneMode === 'bluenoise' ? 'block' : 'none';
   $('#paneAtkinson').style.display = t.toneMode === 'atkinson' ? 'block' : 'none';
   $('#paneSketch').style.display = t.toneMode === 'sketch' ? 'block' : 'none';
@@ -668,11 +675,13 @@ function syncUI() {
   $('#dotsBox').style.display = t.toneMode === 'dots' ? 'block' : 'none';
   $('#binBoldBox').style.display = t.toneMode === 'binary' ? 'block' : 'none';
 
-  $('#xdBold').value = t.xdogBold; $('#xdBoldVal').textContent = t.xdogBold + ' px';
-  $('#xdEps').value = t.xdogEps; $('#xdEpsVal').textContent = t.xdogEps;
-  $('#xdSig').value = t.xdogSigma; $('#xdSigVal').textContent = Number(t.xdogSigma).toFixed(2);
-  $('#xdDark').value = t.darkFill; $('#xdDarkVal').textContent = t.darkFill;
-  $('#xdToneChk').checked = !!t.xdogTone;
+  $('#mgDet').value = t.mangaDetail; $('#mgDetVal').textContent = t.mangaDetail;
+  $('#mgBold').value = t.mangaBold; $('#mgBoldVal').textContent = t.mangaBold + ' px';
+  $('#mgInk').value = t.mangaInkBlack; $('#mgInkVal').textContent = t.mangaInkBlack;
+  $('#mgToneChk').checked = !!t.mangaTone;
+  $('#mgToneBox').style.display = t.mangaTone ? 'block' : 'none';
+  $('#mgCut').value = t.mangaToneCut; $('#mgCutVal').textContent = t.mangaToneCut;
+  $('#mgPitch').value = t.mangaPitch; $('#mgPitchVal').textContent = t.mangaPitch + ' px';
 
   document.querySelectorAll('[data-bnscale]').forEach(b => b.classList.toggle('on', parseInt(b.dataset.bnscale, 10) === t.bnScale));
   $('#bnEdge').value = t.bnEdgeLock; $('#bnEdgeVal').textContent = Number(t.bnEdgeLock).toFixed(2);
@@ -746,11 +755,12 @@ function resetTone() { state.tone = defaultTone(state.tone.toneMode); syncUI(); 
 
 function onTone() {
   const t = state.tone;
-  t.xdogBold = parseInt($('#xdBold').value, 10);
-  t.xdogEps = parseInt($('#xdEps').value, 10);
-  t.xdogSigma = parseFloat($('#xdSig').value);
-  t.darkFill = parseInt($('#xdDark').value, 10);
-  t.xdogTone = $('#xdToneChk').checked;
+  t.mangaDetail = parseInt($('#mgDet').value, 10);
+  t.mangaBold = parseInt($('#mgBold').value, 10);
+  t.mangaInkBlack = parseInt($('#mgInk').value, 10);
+  t.mangaTone = $('#mgToneChk').checked;
+  t.mangaToneCut = parseInt($('#mgCut').value, 10);
+  t.mangaPitch = parseInt($('#mgPitch').value, 10);
 
   t.bnEdgeLock = parseFloat($('#bnEdge').value);
   t.bnHi = parseInt($('#bnHi').value, 10);

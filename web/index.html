@@ -643,20 +643,20 @@
       <section class="card">
         <div class="card-head">
           <h2 class="card-title">图片转换方案</h2>
-          <span class="muted" id="modeBadge">智能线稿</span>
+          <span class="muted" id="modeBadge">日漫原画（自研）</span>
         </div>
 
         <div class="mode-grid">
-          <button class="mode-card" id="modeXdog" onclick="setMode('xdog')">
-            <div class="mc-top"><span class="mc-name">XDoG 漫画精修</span><span class="tag">新·推荐</span></div>
-            <span class="mc-desc">丝滑高斯轮廓 + 实黑暗部，无光晕零灰底</span>
+          <button class="mode-card" id="modeManga" onclick="setMode('manga')">
+            <div class="mc-top"><span class="mc-name">日漫原画</span><span class="tag">自研·推荐</span></div>
+            <span class="mc-desc">智能分密度控粗 + 45°斜网点 + 撞线留白圈</span>
           </button>
           <button class="mode-card" id="modeSketch" onclick="setMode('sketch')">
-            <div class="mc-top"><span class="mc-name">智能线稿</span><span class="tag">推荐</span></div>
-            <span class="mc-desc">自适应局部阈值 + 线条加粗 + 可选漫画网点</span>
+            <div class="mc-top"><span class="mc-name">智能线稿</span><span class="tag">纯线稿</span></div>
+            <span class="mc-desc">自适应局部阈值 + 线条加粗 + 可选网点</span>
           </button>
           <button class="mode-card" id="modeBluenoise" onclick="setMode('bluenoise')">
-            <div class="mc-top"><span class="mc-name">蓝噪声热敏</span><span class="tag">新·照片</span></div>
+            <div class="mc-top"><span class="mc-name">蓝噪声热敏</span><span class="tag">照片</span></div>
             <span class="mc-desc">胶片感蓝噪声网点 + 边缘锁定，无网格纹</span>
           </button>
           <button class="mode-card" id="modeAtkinson" onclick="setMode('atkinson')">
@@ -674,36 +674,43 @@
         </div>
 
         <p class="muted" style="margin:10px 0 0;padding:8px 10px;background:var(--surface-sub);border-radius:8px;line-height:1.45">
-          提示：门店热敏机实测有效精度较低，<strong>线条太细可能会打印成空白或断线</strong>，建议优先使用「XDoG 漫画精修」或「智能线稿」并保持线条加粗。
+          提示：门店热敏机实测有效精度较低，<strong>线条太细可能会打印成空白或断线</strong>；「日漫原画」会自动加粗细外轮廓，同时保持五官/睫毛细节不糊团。
         </p>
 
-        <!-- XDoG 漫画精修参数 -->
-        <div class="controls-pane" id="paneXdog" style="display:none">
+        <!-- 自研日漫原画参数 -->
+        <div class="controls-pane" id="paneManga">
           <div class="slider">
-            <div class="lab"><span>线条加粗（防热敏断线）</span><span class="val" id="xdBoldVal">1 px</span></div>
-            <input type="range" id="xdBold" min="0" max="3" step="1" value="1" oninput="onTone()">
-            <div class="ends"><span>精细</span><span>粗实不断线</span></div>
+            <div class="lab"><span>线条细节阈值（越小浅色发丝越多）</span><span class="val" id="mgDetVal">15</span></div>
+            <input type="range" id="mgDet" min="7" max="32" step="1" value="15" oninput="onTone()">
+            <div class="ends"><span>捕捉极浅白发丝</span><span>干净极简主线</span></div>
           </div>
           <div class="slider">
-            <div class="lab"><span>轮廓灵敏度（越大细节越多）</span><span class="val" id="xdEpsVal">92</span></div>
-            <input type="range" id="xdEps" min="78" max="98" step="1" value="92" oninput="onTone()">
-            <div class="ends"><span>极简主线</span><span>丰富细节</span></div>
+            <div class="lab"><span>智能防断墨控粗（五官高密区自动不糊）</span><span class="val" id="mgBoldVal">2 px</span></div>
+            <input type="range" id="mgBold" min="0" max="3" step="1" value="2" oninput="onTone()">
+            <div class="ends"><span>原细线</span><span>热敏推荐 2px</span></div>
           </div>
           <div class="slider">
-            <div class="lab"><span>笔触粗细（Sigma）</span><span class="val" id="xdSigVal">1.25</span></div>
-            <input type="range" id="xdSig" min="0.6" max="2.4" step="0.05" value="1.25" oninput="onTone()">
-            <div class="ends"><span>细笔</span><span>粗墨笔</span></div>
-          </div>
-          <div class="slider">
-            <div class="lab"><span>实黑暗部保留（眼睛/黑饰品不空心）</span><span class="val" id="xdDarkVal">52</span></div>
-            <input type="range" id="xdDark" min="0" max="130" step="2" value="52" oninput="onTone()">
-            <div class="ends"><span>纯空心线稿</span><span>实黑填充</span></div>
+            <div class="lab"><span>墨黑实填（瞳孔/黑领结实黑，自动留眼神光）</span><span class="val" id="mgInkVal">64</span></div>
+            <input type="range" id="mgInk" min="0" max="115" step="2" value="64" oninput="onTone()">
+            <div class="ends"><span>纯勾线</span><span>饱满实黑</span></div>
           </div>
           <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
             <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;cursor:pointer;user-select:none">
-              <input type="checkbox" id="xdToneChk" onchange="onTone()">
-              叠加漫画点阵灰度（复用网点参数）
+              <input type="checkbox" id="mgToneChk" checked onchange="onTone()">
+              45° 正统日漫斜网点（带 2px 撞线留白呼吸圈）
             </label>
+            <div id="mgToneBox" style="margin-top:10px">
+              <div class="slider">
+                <div class="lab"><span>网点起灰范围（保持脸部纯白）</span><span class="val" id="mgCutVal">223</span></div>
+                <input type="range" id="mgCut" min="140" max="238" step="2" value="223" oninput="onTone()">
+                <div class="ends"><span>仅深阴影</span><span>含浅彩发饰</span></div>
+              </div>
+              <div class="slider">
+                <div class="lab"><span>45° 斜网点间距（热敏推荐 10px）</span><span class="val" id="mgPitchVal">10 px</span></div>
+                <input type="range" id="mgPitch" min="7" max="16" step="1" value="10" oninput="onTone()">
+                <div class="ends"><span>细密</span><span>疏朗防糊</span></div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -950,7 +957,13 @@ let logTimer = null;
 
 function defaultTone(mode) {
   return {
-    toneMode: mode || 'xdog',
+    toneMode: mode || 'manga',
+    mangaDetail: 15,
+    mangaBold: 2,
+    mangaInkBlack: 64,
+    mangaTone: true,
+    mangaToneCut: 223,
+    mangaPitch: 10,
     threshold: 170,
     binBold: 1,
     density: 6,
@@ -988,7 +1001,7 @@ function defaultTone(mode) {
 let state = {
   image: null,
   imageName: null,
-  tone: defaultTone('xdog'),
+  tone: defaultTone('manga'),
   view: { fit: 'contain', rotate: 0, offsetX: 0, offsetY: 0, zoom: 1 },
   comparing: false,
   version: 0
@@ -1016,7 +1029,7 @@ function clearDirty() {
 }
 
 const MODE_LABELS = {
-  xdog: 'XDoG 漫画精修',
+  manga: '日漫原画（自研）',
   sketch: '智能线稿',
   bluenoise: '蓝噪声热敏',
   atkinson: 'Atkinson 抖动',
@@ -1028,12 +1041,12 @@ function syncUI() {
   const t = state.tone;
   $('#modeBadge').textContent = MODE_LABELS[t.toneMode] || t.toneMode;
 
-  ['Xdog', 'Sketch', 'Bluenoise', 'Atkinson', 'Binary', 'Dots'].forEach(k => {
+  ['Manga', 'Sketch', 'Bluenoise', 'Atkinson', 'Binary', 'Dots'].forEach(k => {
     const id = k.toLowerCase();
     $('#mode' + k).classList.toggle('on', t.toneMode === id);
   });
 
-  $('#paneXdog').style.display = t.toneMode === 'xdog' ? 'block' : 'none';
+  $('#paneManga').style.display = t.toneMode === 'manga' ? 'block' : 'none';
   $('#paneBluenoise').style.display = t.toneMode === 'bluenoise' ? 'block' : 'none';
   $('#paneAtkinson').style.display = t.toneMode === 'atkinson' ? 'block' : 'none';
   $('#paneSketch').style.display = t.toneMode === 'sketch' ? 'block' : 'none';
@@ -1041,12 +1054,14 @@ function syncUI() {
   $('#dotsBox').style.display = t.toneMode === 'dots' ? 'block' : 'none';
   $('#binBoldBox').style.display = t.toneMode === 'binary' ? 'block' : 'none';
 
-  // XDoG sliders
-  $('#xdBold').value = t.xdogBold; $('#xdBoldVal').textContent = t.xdogBold + ' px';
-  $('#xdEps').value = t.xdogEps; $('#xdEpsVal').textContent = t.xdogEps;
-  $('#xdSig').value = t.xdogSigma; $('#xdSigVal').textContent = Number(t.xdogSigma).toFixed(2);
-  $('#xdDark').value = t.darkFill; $('#xdDarkVal').textContent = t.darkFill;
-  $('#xdToneChk').checked = !!t.xdogTone;
+  // MangaInk sliders
+  $('#mgDet').value = t.mangaDetail; $('#mgDetVal').textContent = t.mangaDetail;
+  $('#mgBold').value = t.mangaBold; $('#mgBoldVal').textContent = t.mangaBold + ' px';
+  $('#mgInk').value = t.mangaInkBlack; $('#mgInkVal').textContent = t.mangaInkBlack;
+  $('#mgToneChk').checked = !!t.mangaTone;
+  $('#mgToneBox').style.display = t.mangaTone ? 'block' : 'none';
+  $('#mgCut').value = t.mangaToneCut; $('#mgCutVal').textContent = t.mangaToneCut;
+  $('#mgPitch').value = t.mangaPitch; $('#mgPitchVal').textContent = t.mangaPitch + ' px';
 
   // BlueNoise sliders
   document.querySelectorAll('[data-bnscale]').forEach(b => {
@@ -1121,8 +1136,10 @@ function draw() {
   const t = state.tone;
   if (state.comparing) {
     $('#stageInfo').textContent = '原图对比';
-  } else if (t.toneMode === 'xdog') {
-    $('#stageInfo').textContent = `XDoG 精修 · 灵敏 ${t.xdogEps} · 加粗 ${t.xdogBold}px · 实黑 ${t.darkFill}`;
+  } else if (t.toneMode === 'manga') {
+    $('#stageInfo').textContent = t.mangaTone
+      ? `日漫原画 · 细节 ${t.mangaDetail} · 控粗 ${t.mangaBold}px · 45°斜网点 ${t.mangaPitch}px`
+      : `日漫纯线稿 · 细节 ${t.mangaDetail} · 控粗 ${t.mangaBold}px`;
   } else if (t.toneMode === 'bluenoise') {
     $('#stageInfo').textContent = `蓝噪声 ${t.bnScale}×点距 · 锁边 ${Number(t.bnEdgeLock).toFixed(2)} · 白点 ${t.bnHi}`;
   } else if (t.toneMode === 'atkinson') {
@@ -1184,11 +1201,12 @@ function resetTone() { state.tone = defaultTone(state.tone.toneMode); syncUI(); 
 
 function onTone() {
   const t = state.tone;
-  t.xdogBold = parseInt($('#xdBold').value, 10);
-  t.xdogEps = parseInt($('#xdEps').value, 10);
-  t.xdogSigma = parseFloat($('#xdSig').value);
-  t.darkFill = parseInt($('#xdDark').value, 10);
-  t.xdogTone = $('#xdToneChk').checked;
+  t.mangaDetail = parseInt($('#mgDet').value, 10);
+  t.mangaBold = parseInt($('#mgBold').value, 10);
+  t.mangaInkBlack = parseInt($('#mgInk').value, 10);
+  t.mangaTone = $('#mgToneChk').checked;
+  t.mangaToneCut = parseInt($('#mgCut').value, 10);
+  t.mangaPitch = parseInt($('#mgPitch').value, 10);
 
   t.bnEdgeLock = parseFloat($('#bnEdge').value);
   t.bnHi = parseInt($('#bnHi').value, 10);
