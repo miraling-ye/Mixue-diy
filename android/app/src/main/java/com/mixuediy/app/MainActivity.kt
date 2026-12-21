@@ -61,6 +61,7 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        api.webViewUA = MixueApi.buildWebViewUA(runCatching { WebSettings.getDefaultUserAgent(this) }.getOrNull())
         restoreSession()
 
         val assetLoader = WebViewAssetLoader.Builder()

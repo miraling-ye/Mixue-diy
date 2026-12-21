@@ -98,7 +98,7 @@ class CaptchaDialog(
             settings.domStorageEnabled = true
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            settings.userAgentString = MixueApi.APP_WEBVIEW_UA
+            settings.userAgentString = MixueApi.buildWebViewUA(settings.userAgentString)
             addJavascriptInterface(object {
                 @JavascriptInterface
                 fun onToken(tok: String) {

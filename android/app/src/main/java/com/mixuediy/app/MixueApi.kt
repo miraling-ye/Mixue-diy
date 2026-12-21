@@ -1,5 +1,6 @@
 package com.mixuediy.app
 
+import android.os.Build
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -18,15 +19,37 @@ class MixueApi {
         const val BASE_API = "https://mxsa.mxbc.net/api"
         const val H5_CUP_BASE = "https://mxsa-h5.mxbc.net/#/cup-sticker"
         const val H5_CAPTCHA_URL = "https://mxsa-h5.mxbc.net/#/captcha?id=1ok2es7s&h5Jump=1"
-        const val APP_WEBVIEW_UA = "Mozilla/5.0 (Linux; Android 15; LGE-AN00 Build/HONORLGE-AN00; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/150.0.7871.181 Mobile Safari/537.36mxsa_mxbc"
+        const val MIXUE_UA_SUFFIX = "mxsa_mxbc"
 
         // App-family contract template (same as core/app_contract.json)
         const val CONTRACT_APP_ID = "ba660596c1d911ebabac005056883e3e"
         const val CONTRACT_T = 1797628072835L
         const val CONTRACT_SIGN = "zubTWhfMdFjPxqIA6iIBmSOIC3o1ePGB2HISjYkOZaZ2yn8lwDNWz72QUxiZgFfzckMBNQojalt6us7Jypw56Y5texUMxumB1zth__YXWqeJVpCI13XZiLSrlSrQFUXSRbsx5SUegPaPCYpefwS60664Aw54crbjS67plVwWEXs7xD_0UzCX5liwbAZmIHsogCG2Vi3JcLo3RndC3ak_7iTW3MV4B52E6zFziuVXKIs2tG4he3Mp9Ll7SEgZWPU0aQDkWIweYg6q6uWVB3iTqfyGh_XniDrhniOHYZcp6Sig5KYXqJ6lZwPN7soqDjMMpqN5r1Y0espPB82jp5vL9A=="
+
+        // Dynamically build Mixue App native UA from current device (e.g. "XIAOMI 24031PN0DC Android15 API35")
+        fun deviceAppUserAgent(): String {
+            val brand = (Build.BRAND ?: "ANDROID").uppercase()
+            val model = Build.MODEL ?: "DEVICE"
+            val release = Build.VERSION.RELEASE ?: "14"
+            return "$brand $model Android$release API${Build.VERSION.SDK_INT}"
+        }
+
+        // Preserve current device's real WebView UA and append Mixue App WebView marker "mxsa_mxbc"
+        fun buildWebViewUA(nativeUA: String?): String {
+            val base = (nativeUA ?: "").trim()
+            if (base.isEmpty()) {
+                val model = Build.MODEL ?: "Android"
+                val release = Build.VERSION.RELEASE ?: "14"
+                return "Mozilla/5.0 (Linux; Android $release; $model; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Mobile Safari/537.36$MIXUE_UA_SUFFIX"
+            }
+            return if (base.endsWith(MIXUE_UA_SUFFIX)) base else "$base$MIXUE_UA_SUFFIX"
+        }
     }
 
     private val cookieManager = CookieManager(null, CookiePolicy.ACCEPT_ALL)
+
+    @Volatile
+    var webViewUA: String = buildWebViewUA(null)
 
     @Volatile
     var token: String = ""
@@ -100,7 +123,7 @@ class MixueApi {
         conn.setRequestProperty("Content-Type", "application/json;charset=utf-8")
         conn.setRequestProperty("x-ssos-cid", cid)
         if (token.isNotEmpty()) conn.setRequestProperty("Access-Token", token)
-        conn.setRequestProperty("User-Agent", APP_WEBVIEW_UA)
+        conn.setRequestProperty("User-Agent", webViewUA)
         return try {
             readStream(conn)
         } finally {
@@ -121,7 +144,7 @@ class MixueApi {
             conn.setRequestProperty("Content-Type", "application/json;charset=utf-8")
             conn.setRequestProperty("x-ssos-cid", cid)
             if (token.isNotEmpty()) conn.setRequestProperty("Access-Token", token)
-            conn.setRequestProperty("User-Agent", APP_WEBVIEW_UA)
+            conn.setRequestProperty("User-Agent", webViewUA)
             try {
                 conn.outputStream.use { it.write(payload) }
                 last = readStream(conn)
@@ -148,7 +171,7 @@ class MixueApi {
         conn.setRequestProperty("app", "mxbc")
         conn.setRequestProperty("appchannel", "mxbc")
         conn.setRequestProperty("appversion", "3.3.67")
-        conn.setRequestProperty("User-Agent", "HONOR LGE-AN00 Android15 API35")
+        conn.setRequestProperty("User-Agent", deviceAppUserAgent())
         conn.setRequestProperty("Accept", "*/*")
         conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
         val res = try {
