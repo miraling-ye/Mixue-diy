@@ -680,14 +680,22 @@
     var ax0 = bds.ax0, ay0 = bds.ay0, ax1 = bds.ax1, ay1 = bds.ay1;
     var hasTopPad = ay0 > 8, hasBotPad = ay1 < h - 9, hasLeftPad = ax0 > 8, hasRightPad = ax1 < w - 9;
 
-    // 1. 感知拮抗色通道 (L, Ca, Cb)
+    // 1. 感知拮抗色通道 (L, Ca, Cb) + 彩线增强通道 (L_ink) + 动漫肤色留白保护
     var ca = new Float32Array(n);
     var cb = new Float32Array(n);
+    var lInk = new Float32Array(n);
+    var skinMask = new Float32Array(n);
     for (var p = 0, oi = 0; p < n; p++, oi += 4) {
       var r = rgba[oi], g = rgba[oi + 1], b = rgba[oi + 2];
       ca[p] = 0.5 * (r - g);
       cb[p] = 0.25 * (r + g - 2.0 * b);
+      var minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      lInk[p] = 0.68 * luma[p] + 0.32 * minC;
+      if (luma[p] >= 202.0 && r >= 220.0 && g >= 188.0 && b >= 180.0 && r >= g - 2.0 && (r - g) <= 34.0 && (b - r) <= 8.0 && (r - b) <= 50.0) {
+        skinMask[p] = 1.0;
+      }
     }
+    var skinSmooth = fastBlurWide(skinMask, w, h, 3.0);
 
     function isPadSeam(x, y) {
       var idx = y * w + x;
@@ -699,10 +707,12 @@
       return false;
     }
 
-    var lsFine = gaussianBlurSep(luma, w, h, 1.0);
+    var lToneFine = gaussianBlurSep(luma, w, h, 1.0);
     var lMid = gaussianBlurSep(luma, w, h, 1.8);
     var lDesc = fastBlurWide(luma, w, h, 3.0);
     var lAmb = fastBlurWide(luma, w, h, 7.5);
+    var inkFine = gaussianBlurSep(lInk, w, h, 1.0);
+    var inkDesc = fastBlurWide(lInk, w, h, 3.0);
     var cas = gaussianBlurSep(ca, w, h, 1.15);
     var cbs = gaussianBlurSep(cb, w, h, 1.15);
 
@@ -716,8 +726,8 @@
       for (var x = 1; x < w - 1; x++) {
         var i = row + x;
         if (Math.abs(luma[i] - lMid[i]) > 4.0) tex[i] = 1.0;
-        var dx = 0.5 * (lsFine[i + 1] - lsFine[i - 1]);
-        var dy = 0.5 * (lsFine[i + w] - lsFine[i - w]);
+        var dx = 0.5 * (lToneFine[i + 1] - lToneFine[i - 1]);
+        var dy = 0.5 * (lToneFine[i + w] - lToneFine[i - w]);
         lJxx[i] = dx * dx; lJyy[i] = dy * dy; lJxy[i] = dx * dy;
       }
     }
@@ -737,9 +747,11 @@
     var htW = fastBlurWide(htRaw, w, h, 3.0);
 
     var ls = new Float32Array(n);
+    var lsTone = new Float32Array(n);
     for (var li = 0; li < n; li++) {
       var wgt = clampRange(htW[li] * 1.35, 0.0, 1.0);
-      ls[li] = lsFine[li] * (1.0 - wgt) + lDesc[li] * wgt;
+      ls[li] = inkFine[li] * (1.0 - wgt) + inkDesc[li] * wgt;
+      lsTone[li] = lToneFine[li] * (1.0 - wgt) + lDesc[li] * wgt;
     }
 
     // 3. 多通道结构张量与流场方向
@@ -795,6 +807,38 @@
       else { nxArr[ei] = 1.0; nyArr[ei] = 0.0; }
     }
 
+    // 3b. 深色服饰金纹/亮边留白保护 + 瞳孔眼神光保护
+    var catchlight = new Uint8Array(n);
+    for (var ybg = 3; ybg < h - 3; ybg++) {
+      var rwbg = ybg * w;
+      for (var xbg = 3; xbg < w - 3; xbg++) {
+        var bgi = rwbg + xbg;
+        var blv = lToneFine[bgi];
+        if (luma[bgi] >= 180.0) {
+          var minNb = 255.0;
+          for (var dy = -2; dy <= 2; dy += 2) {
+            var rnb = (ybg + dy) * w;
+            for (var dx = -2; dx <= 2; dx += 2) {
+              var vv = lsTone[rnb + xbg + dx];
+              if (vv < minNb) minNb = vv;
+            }
+          }
+          if (minNb < iBlk + 24.0 && (luma[bgi] - minNb) > 52.0) {
+            catchlight[bgi] = 1;
+            continue;
+          }
+        }
+        if (lAmb[bgi] < 118.0 && blv > lAmb[bgi] + 24.0 && blv > 76.0) {
+          var bnx = nxArr[bgi], bny = nyArr[bgi];
+          var bvp = bilerpJS(lToneFine, w, h, xbg + 2.4 * bnx, ybg + 2.4 * bny);
+          var bvm = bilerpJS(lToneFine, w, h, xbg - 2.4 * bnx, ybg - 2.4 * bny);
+          if (blv - Math.max(bvp, bvm) > 10.0 || (blv - lAmb[bgi] > 36.0 && blv > 96.0)) {
+            catchlight[bgi] = 1;
+          }
+        }
+      }
+    }
+
     // 4. 书法实墨层（深黑墨 + 小尺度黑顶帽 + 锐边种子 Q 版宽色线填充）
     var cSmall = morphClose(ls, w, h, 4);
     var cLarge = morphClose(ls, w, h, 16);
@@ -802,7 +846,6 @@
 
     var solidBody = new Uint8Array(n);
     var strokeInk = new Uint8Array(n);
-    var catchlight = new Uint8Array(n);
     var queue = new Int32Array(16384);
     var qTail = 0;
 
@@ -810,41 +853,29 @@
       var rws = ys * w;
       for (var xs = 4; xs < w - 4; xs++) {
         var si = rws + xs;
-        if (isPadSeam(xs, ys)) continue;
-        if (luma[si] >= 182) {
-          var minNb = 255.0;
-          for (var dy = -2; dy <= 2; dy += 2) {
-            var rnb = (ys + dy) * w;
-            for (var dx = -2; dx <= 2; dx += 2) {
-              var vv = ls[rnb + xs + dx];
-              if (vv < minNb) minNb = vv;
-            }
-          }
-          if (minNb < iBlk + 22 && (luma[si] - minNb) > 55) {
-            catchlight[si] = 1;
-            continue;
-          }
-        }
+        if (catchlight[si] || isPadSeam(xs, ys)) continue;
 
-        var rv = ls[si], hw = htW[si];
-        if (rv < iBlk && hw < 0.25) {
-          var sharpDark = rv < iBlk * 0.56 || (lAmb[si] - rv) > 15.0 || cohFine[si] > 0.52;
+        var rv = ls[si], rt = lsTone[si], hw = htW[si];
+        var sChroma = Math.abs(cas[si]) + Math.abs(cbs[si]);
+        var effInk = (sChroma > 10.0 && lAmb[si] < 105.0) ? iBlk * 0.66 : iBlk;
+        if (rt < effInk && hw < 0.25) {
+          var sharpDark = rt < effInk * 0.62 || (lAmb[si] - rt) > 15.0 || cohFine[si] > 0.52;
           if (sharpDark) {
             solidBody[si] = 1;
-            if ((lAmb[si] - rv) > 18.0) strokeInk[si] = 1;
+            if ((lAmb[si] - rt) > 18.0) strokeInk[si] = 1;
             continue;
           }
         }
 
         var topS = cSmall[si] - rv;
-        if (hw < 0.20 && rv < 145.0 && topS >= dThr * 2.5 && gNear4[si] >= topS * 0.24) {
+        if (hw < 0.20 && rv < 145.0 && topS >= dThr * 2.6 && gNear4[si] >= topS * 0.25) {
           solidBody[si] = 1;
           strokeInk[si] = 1;
           continue;
         }
 
         var topL = cLarge[si] - rv;
-        if (hw < 0.15 && rv < 118.0 && topL >= 46.0 && gNear4[si] >= 12.5) {
+        if (hw < 0.15 && rt < 116.0 && topL >= 46.0 && gNear4[si] >= 12.5) {
           solidBody[si] = 1;
           strokeInk[si] = 1;
           queue = pushQ(queue, qTail++, si);
@@ -863,7 +894,7 @@
           var nx2 = cx0 + dx2;
           if (nx2 < 4 || nx2 >= w - 4) continue;
           var ni2 = nyw2 + nx2;
-          if (!solidBody[ni2] && !catchlight[ni2] && htW[ni2] < 0.18 && ls[ni2] < 122.0 && (cLarge[ni2] - ls[ni2]) >= 34.0) {
+          if (!solidBody[ni2] && !catchlight[ni2] && htW[ni2] < 0.18 && lsTone[ni2] < 120.0 && (cLarge[ni2] - ls[ni2]) >= 34.0) {
             solidBody[ni2] = 1;
             strokeInk[ni2] = 1;
             queue = pushQ(queue, qTail++, ni2);
@@ -1242,17 +1273,22 @@
         }
       }
       var pspan = Math.max(maxX - minX + 1, maxY - minY + 1);
-      if (!touchesSolid && comp.length < 18 && pspan < 15) {
-        var mcx = (minX + maxX) >> 1, mcy = (minY + maxY) >> 1;
-        var midI = mcy * w + mcx;
+      var mcx = (minX + maxX) >> 1, mcy = (minY + maxY) >> 1;
+      var midI = mcy * w + mcx;
+      if (!touchesSolid && comp.length < 16 && pspan < 14) {
         var isCleanDot = maxP >= dThr * 1.45 && lAmb[midI] > 195 && ls[midI] < 185 && htW[midI] < 0.08;
         if (!isCleanDot) {
           for (var pk = 0; pk < comp.length; pk++) skel[comp[pk]] = 0;
         }
+      } else if (!touchesSolid && skinSmooth[midI] > 0.65 && pspan <= 15 && comp.length <= 40 && lsTone[midI] > 165.0) {
+        for (var pk2 = 0; pk2 < comp.length; pk2++) skel[comp[pk2]] = 0;
       }
     }
 
-    // 9. 亚像素 SVG 胶囊笔刷渲染（全角度等宽 + 发梢自然收尖）
+    // 9. 平滑密度自适应亚像素 SVG 胶囊笔刷渲染（外轮廓扎实 + 全身小脸/五官/手指平滑收细不糊团）
+    var skelF = new Float32Array(n);
+    for (var sfi = 0; sfi < n; sfi++) if (skel[sfi]) skelF[sfi] = 1.0;
+    var skelDen = fastBlurWide(skelF, w, h, 6.5);
     var tipDist = new Uint8Array(n);
     tipDist.fill(10);
     var epQ = new Int32Array(n);
@@ -1315,10 +1351,10 @@
       }
     }
 
-    var baseR = 1.32, strongR = 1.68;
-    if (mBold === 0) { baseR = 0.90; strongR = 1.15; }
-    else if (mBold === 1) { baseR = 1.12; strongR = 1.42; }
-    else if (mBold >= 3) { baseR = 1.58; strongR = 2.02; }
+    var baseR = 1.24, strongR = 1.60;
+    if (mBold === 0) { baseR = 0.85; strongR = 1.12; }
+    else if (mBold === 1) { baseR = 1.06; strongR = 1.36; }
+    else if (mBold >= 3) { baseR = 1.50; strongR = 1.94; }
 
     var inkField = new Float32Array(n);
     function stampDisk(scx, scy, rad) {
@@ -1344,7 +1380,9 @@
         if (!skel[ki]) continue;
         var kt = clampRange((smoothPeak[ki] - dThr) / (dThr * 2.2), 0.0, 1.0);
         var krad = baseR + kt * (strongR - baseR);
-        if (tipDist[ki] < 3) krad *= 0.58 + 0.14 * tipDist[ki];
+        var denSlim = clampRange((skelDen[ki] - 0.055) / 0.14, 0.0, 1.0);
+        krad *= 1.0 - 0.30 * denSlim;
+        if (tipDist[ki] < 3) krad *= 0.60 + 0.13 * tipDist[ki];
         stampDisk(xk, yk, krad);
         for (var cdi = 0; cdi < 4; cdi++) {
           var knx = xk + capDirs[cdi][0], kny = yk + capDirs[cdi][1];
@@ -1401,7 +1439,7 @@
       for (var xig = 0; xig < w; xig++) {
         var igi = yigw + xig;
         if (haloMask[igi]) rh++;
-        if (!inkFringe[igi]) { rs += ls[igi]; rc++; }
+        if (!inkFringe[igi]) { rs += lsTone[igi]; rc++; }
         intHalo[cRow + xig + 1] = intHalo[pRow + xig + 1] + rh;
         intTSum[cRow + xig + 1] = intTSum[pRow + xig + 1] + rs;
         intTCnt[cRow + xig + 1] = intTCnt[pRow + xig + 1] + rc;
@@ -1410,7 +1448,7 @@
 
     var invSqrt2 = 0.7071067811865475;
     var freq = (2.0 * Math.PI) / tPitch;
-    var toneLow = iBlk * 0.85;
+    var toneLow = iBlk * 0.65;
     var toneSpan = Math.max(30.0, tCut - toneLow);
 
     for (var yo = 0; yo < h; yo++) {
@@ -1420,6 +1458,7 @@
       for (var xo = 0; xo < w; xo++) {
         var oidx = yow + xo;
         if (inkOut[oidx] || catchlight[oidx]) continue;
+        if (skinSmooth[oidx] > 0.45 && lsTone[oidx] >= 202.0) continue;
 
         var tx0 = Math.max(0, xo - 5), tx1 = Math.min(w - 1, xo + 5);
         var tcnt = intTCnt[(ty1 + 1) * stride + tx1 + 1] - intTCnt[ty0 * stride + tx1 + 1]
@@ -1427,7 +1466,7 @@
         var surfL = tcnt > 0
           ? (intTSum[(ty1 + 1) * stride + tx1 + 1] - intTSum[ty0 * stride + tx1 + 1]
            - intTSum[(ty1 + 1) * stride + tx0] + intTSum[ty0 * stride + tx0]) / tcnt
-          : ls[oidx];
+          : lsTone[oidx];
 
         if (surfL > 125.0) {
           var hx0 = Math.max(0, xo - 1), hx1 = Math.min(w - 1, xo + 1);
@@ -1441,11 +1480,12 @@
         if (surfL >= effCut) continue;
 
         var t = clampRange((effCut - surfL) / toneSpan, 0.0, 1.0);
-        var tCurve = Math.pow(t, 1.12);
+        var tCurve = Math.pow(t, 1.32);
         if (tCurve < 0.030) continue;
 
-        var duty = 0.075 + tCurve * 0.84;
-        if (duty > 0.90) { out[oidx] = 1; continue; }
+        var duty = 0.075 + tCurve * 0.79;
+        if (surfL < 38.0) { out[oidx] = 1; continue; }
+        if (duty > 0.85) duty = 0.85;
 
         var u = (xo + yo) * invSqrt2, v = (xo - yo) * invSqrt2;
         var spot = 0.5 - 0.25 * (Math.cos(freq * u) + Math.cos(freq * v));

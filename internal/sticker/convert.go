@@ -1375,9 +1375,11 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 	hasLeftPad := ax0 > 8
 	hasRightPad := ax1 < w-9
 
-	// 1. Perceptual Opponent Channels (L, Ca, Cb)
+	// 1. Perceptual Opponent Channels (L, Ca, Cb) + Color-Rich Ink Luminance + Lit Anime Skin Guard
 	ca := make([]float64, n)
 	cb := make([]float64, n)
+	lInk := make([]float64, n)
+	skinMask := make([]float64, n)
 	if canvas != nil {
 		for y := 0; y < h; y++ {
 			for x := 0; x < w; x++ {
@@ -1388,9 +1390,25 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 				idx := y*w + x
 				ca[idx] = 0.5 * (r - g)
 				cb[idx] = 0.25 * (r + g - 2.0*b)
+
+				minC := r
+				if g < minC {
+					minC = g
+				}
+				if b < minC {
+					minC = b
+				}
+				lInk[idx] = 0.68*luma[idx] + 0.32*minC
+
+				if luma[idx] >= 202.0 && r >= 220.0 && g >= 188.0 && b >= 180.0 && r >= g-2.0 && (r-g) <= 34.0 && (b-r) <= 8.0 && (r-b) <= 50.0 {
+					skinMask[idx] = 1.0
+				}
 			}
 		}
+	} else {
+		copy(lInk, luma)
 	}
+	skinSmooth := fastBlurWide(skinMask, w, h, 3.0)
 
 	isPadSeam := func(x, y int) bool {
 		idx := y*w + x
@@ -1412,10 +1430,12 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 		return false
 	}
 
-	lsFine := gaussianBlurSep(luma, w, h, 1.0)
+	lToneFine := gaussianBlurSep(luma, w, h, 1.0)
 	lMid := gaussianBlurSep(luma, w, h, 1.8)
 	lDesc := fastBlurWide(luma, w, h, 3.0)
 	lAmb := fastBlurWide(luma, w, h, 7.5)
+	inkFine := gaussianBlurSep(lInk, w, h, 1.0)
+	inkDesc := fastBlurWide(lInk, w, h, 3.0)
 	cas := gaussianBlurSep(ca, w, h, 1.15)
 	cbs := gaussianBlurSep(cb, w, h, 1.15)
 
@@ -1431,8 +1451,8 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 			if math.Abs(luma[i]-lMid[i]) > 4.0 {
 				tex[i] = 1.0
 			}
-			dx := 0.5 * (lsFine[i+1] - lsFine[i-1])
-			dy := 0.5 * (lsFine[i+w] - lsFine[i-w])
+			dx := 0.5 * (lToneFine[i+1] - lToneFine[i-1])
+			dy := 0.5 * (lToneFine[i+w] - lToneFine[i-w])
 			lJxx[i], lJyy[i], lJxy[i] = dx*dx, dy*dy, dx*dy
 		}
 	}
@@ -1452,9 +1472,11 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 	htW := fastBlurWide(htRaw, w, h, 3.0)
 
 	ls := make([]float64, n)
+	lsTone := make([]float64, n)
 	for i := 0; i < n; i++ {
 		wgt := clampFloat(htW[i]*1.35, 0.0, 1.0)
-		ls[i] = lsFine[i]*(1.0-wgt) + lDesc[i]*wgt
+		ls[i] = inkFine[i]*(1.0-wgt) + inkDesc[i]*wgt
+		lsTone[i] = lToneFine[i]*(1.0-wgt) + lDesc[i]*wgt
 	}
 
 	// 3. Multi-Channel DiZenzo Structure Tensor (sigma=1.95 agile + sigma=5.5 macro)
@@ -1522,6 +1544,39 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 		}
 	}
 
+	// 3b. Bright-on-Dark Embroidery & Eye Catchlight Guard (preserves gold embroidery on dark navy dresses & pupil sparkles)
+	catchlight := make([]bool, n)
+	for y := 3; y < h-3; y++ {
+		row := y * w
+		for x := 3; x < w-3; x++ {
+			i := row + x
+			lv := lToneFine[i]
+			if luma[i] >= 180.0 {
+				minNb := 255.0
+				for dy := -2; dy <= 2; dy += 2 {
+					for dx := -2; dx <= 2; dx += 2 {
+						if v := lsTone[(y+dy)*w+x+dx]; v < minNb {
+							minNb = v
+						}
+					}
+				}
+				if minNb < inkBlack+24.0 && (luma[i]-minNb) > 52.0 {
+					catchlight[i] = true
+					continue
+				}
+			}
+			if lAmb[i] < 118.0 && lv > lAmb[i]+24.0 && lv > 76.0 {
+				fx, fy := float64(x), float64(y)
+				nx, ny := float64(nxArr[i]), float64(nyArr[i])
+				vp := bilerpAt(lToneFine, w, h, fx+2.4*nx, fy+2.4*ny)
+				vm := bilerpAt(lToneFine, w, h, fx-2.4*nx, fy-2.4*ny)
+				if lv-math.Max(vp, vm) > 10.0 || (lv-lAmb[i] > 36.0 && lv > 96.0) {
+					catchlight[i] = true
+				}
+			}
+		}
+	}
+
 	// 4. Calligraphic Drawn-Ink Body Layer (Deep Ink + Fine Top-Hat + Sharp-Flank Wide Chibi Hysteresis)
 	cSmall := morphClose(ls, w, h, 4)
 	cLarge := morphClose(ls, w, h, 16)
@@ -1529,39 +1584,30 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 
 	solidBody := make([]bool, n)
 	strokeInk := make([]bool, n)
-	catchlight := make([]bool, n)
 	chibiSeed := make([]int, 0, 2048)
 
 	for y := 4; y < h-4; y++ {
 		row := y * w
 		for x := 4; x < w-4; x++ {
 			i := row + x
-			if isPadSeam(x, y) {
+			if isPadSeam(x, y) || catchlight[i] {
 				continue
-			}
-			if luma[i] >= 182 {
-				minNb := 255.0
-				for dy := -2; dy <= 2; dy += 2 {
-					for dx := -2; dx <= 2; dx += 2 {
-						if v := ls[(y+dy)*w+x+dx]; v < minNb {
-							minNb = v
-						}
-					}
-				}
-				if minNb < inkBlack+22 && luma[i]-minNb > 55 {
-					catchlight[i] = true
-					continue
-				}
 			}
 
 			rv := ls[i]
+			rt := lsTone[i]
 			hw := htW[i]
 
-			if rv < inkBlack && hw < 0.25 {
-				sharpDark := rv < inkBlack*0.56 || (lAmb[i]-rv) > 15.0 || cohFine[i] > 0.52
+			chroma := math.Abs(cas[i]) + math.Abs(cbs[i])
+			effInk := inkBlack
+			if chroma > 10.0 && lAmb[i] < 105.0 {
+				effInk = inkBlack * 0.66
+			}
+			if rt < effInk && hw < 0.25 {
+				sharpDark := rt < effInk*0.62 || (lAmb[i]-rt) > 15.0 || cohFine[i] > 0.52
 				if sharpDark {
 					solidBody[i] = true
-					if (lAmb[i] - rv) > 18.0 {
+					if (lAmb[i] - rt) > 18.0 {
 						strokeInk[i] = true
 					}
 					continue
@@ -1569,14 +1615,14 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 			}
 
 			topS := cSmall[i] - rv
-			if hw < 0.20 && rv < 145.0 && topS >= detailThr*2.5 && gNear4[i] >= topS*0.24 {
+			if hw < 0.20 && rv < 145.0 && topS >= detailThr*2.6 && gNear4[i] >= topS*0.25 {
 				solidBody[i] = true
 				strokeInk[i] = true
 				continue
 			}
 
 			topL := cLarge[i] - rv
-			if hw < 0.15 && rv < 118.0 && topL >= 46.0 && gNear4[i] >= 12.5 {
+			if hw < 0.15 && rt < 116.0 && topL >= 46.0 && gNear4[i] >= 12.5 {
 				solidBody[i] = true
 				strokeInk[i] = true
 				chibiSeed = append(chibiSeed, i)
@@ -1599,7 +1645,7 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 					continue
 				}
 				ni := ny*w + nx
-				if !solidBody[ni] && !catchlight[ni] && htW[ni] < 0.18 && ls[ni] < 122.0 && (cLarge[ni]-ls[ni]) >= 34.0 {
+				if !solidBody[ni] && !catchlight[ni] && htW[ni] < 0.18 && lsTone[ni] < 120.0 && (cLarge[ni]-ls[ni]) >= 34.0 {
 					solidBody[ni] = true
 					strokeInk[ni] = true
 					chibiSeed = append(chibiSeed, ni)
@@ -2109,18 +2155,30 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 			}
 		}
 		span := maxInt(maxX-minX+1, maxY-minY+1)
-		if !touchesSolid && len(comp) < 18 && span < 15 {
-			cx, cy := (minX+maxX)/2, (minY+maxY)/2
-			isCleanDot := maxP >= detailThr*1.45 && lAmb[cy*w+cx] > 195 && ls[cy*w+cx] < 185 && htW[cy*w+cx] < 0.08
+		cxMid, cyMid := (minX+maxX)/2, (minY+maxY)/2
+		midIdx := cyMid*w + cxMid
+		if !touchesSolid && len(comp) < 16 && span < 14 {
+			isCleanDot := maxP >= detailThr*1.45 && lAmb[midIdx] > 195 && ls[midIdx] < 185 && htW[midIdx] < 0.08
 			if !isCleanDot {
 				for _, idx := range comp {
 					skel[idx] = false
 				}
 			}
+		} else if !touchesSolid && skinSmooth[midIdx] > 0.65 && span <= 15 && len(comp) <= 40 && lsTone[midIdx] > 165.0 {
+			for _, idx := range comp {
+				skel[idx] = false
+			}
 		}
 	}
 
-	// 9. Subpixel SVG-Capsule Stroke Rendering (constant width at all angles + tapered free tips)
+	// 9. Smooth Density-Adaptive Subpixel SVG-Capsule Stroke Rendering
+	skelF := make([]float64, n)
+	for i := 0; i < n; i++ {
+		if skel[i] {
+			skelF[i] = 1.0
+		}
+	}
+	skelDen := fastBlurWide(skelF, w, h, 6.5)
 	tipDist := make([]uint8, n)
 	for i := range tipDist {
 		tipDist[i] = 10
@@ -2195,17 +2253,17 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 		}
 	}
 
-	baseR := 1.32
-	strongR := 1.68
+	baseR := 1.24
+	strongR := 1.60
 	switch boldLevel {
 	case 0:
-		baseR, strongR = 0.90, 1.15
+		baseR, strongR = 0.85, 1.12
 	case 1:
-		baseR, strongR = 1.12, 1.42
+		baseR, strongR = 1.06, 1.36
 	case 2:
-		baseR, strongR = 1.32, 1.68
+		baseR, strongR = 1.24, 1.60
 	default:
-		baseR, strongR = 1.58, 2.02
+		baseR, strongR = 1.50, 1.94
 	}
 
 	inkField := make([]float32, n)
@@ -2236,8 +2294,10 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 			}
 			t := clampFloat((smoothPeak[i]-detailThr)/(detailThr*2.2), 0.0, 1.0)
 			rad := baseR + t*(strongR-baseR)
+			denSlim := clampFloat((skelDen[i]-0.055)/0.14, 0.0, 1.0)
+			rad *= 1.0 - 0.30*denSlim
 			if tipDist[i] < 3 {
-				rad *= 0.58 + 0.14*float64(tipDist[i])
+				rad *= 0.60 + 0.13*float64(tipDist[i])
 			}
 			fx, fy := float64(x), float64(y)
 			stampDisk(fx, fy, rad)
@@ -2312,7 +2372,7 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 				rh++
 			}
 			if !inkFringe[idx] {
-				rs += ls[idx]
+				rs += lsTone[idx]
 				rc++
 			}
 			cur := (y+1)*stride + x + 1
@@ -2325,7 +2385,7 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 
 	const invSqrt2 = 0.7071067811865475
 	freq := (2.0 * math.Pi) / pitch
-	toneLow := inkBlack * 0.85
+	toneLow := inkBlack * 0.65
 	toneSpan := math.Max(30.0, toneCutoff-toneLow)
 
 	for y := 0; y < h; y++ {
@@ -2337,6 +2397,9 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 			if inkOut[idx] || catchlight[idx] {
 				continue
 			}
+			if skinSmooth[idx] > 0.45 && lsTone[idx] >= 202.0 {
+				continue
+			}
 
 			tx0, tx1 := maxInt(0, x-5), minInt(w-1, x+5)
 			cnt := intTCnt[(ty1+1)*stride+tx1+1] - intTCnt[ty0*stride+tx1+1] - intTCnt[(ty1+1)*stride+tx0] + intTCnt[ty0*stride+tx0]
@@ -2345,7 +2408,7 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 				s := intTSum[(ty1+1)*stride+tx1+1] - intTSum[ty0*stride+tx1+1] - intTSum[(ty1+1)*stride+tx0] + intTSum[ty0*stride+tx0]
 				surfL = s / float64(cnt)
 			} else {
-				surfL = ls[idx]
+				surfL = lsTone[idx]
 			}
 
 			if surfL > 125.0 {
@@ -2366,15 +2429,18 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 			}
 
 			t := clampFloat((effCutoff-surfL)/toneSpan, 0.0, 1.0)
-			tCurve := math.Pow(t, 1.12)
+			tCurve := math.Pow(t, 1.32)
 			if tCurve < 0.030 {
 				continue
 			}
 
-			duty := 0.075 + tCurve*0.84
-			if duty > 0.90 {
+			duty := 0.075 + tCurve*0.79
+			if surfL < 38.0 {
 				out[idx] = true
 				continue
+			}
+			if duty > 0.85 {
+				duty = 0.85
 			}
 
 			fx, fy := float64(x), float64(y)
