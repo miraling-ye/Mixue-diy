@@ -380,7 +380,7 @@
       <div id="tabEdit">
         <div class="mode-bar">
           <button class="mode-pill" id="modeManga" onclick="setMode('manga')">
-            日漫原画<span class="sub">自研·推荐</span>
+            <span style="font-size:11px;line-height:1.15;white-space:normal">Miraling TastyMagic</span><span class="sub">自研·推荐</span>
           </button>
           <button class="mode-pill" id="modeSketch" onclick="setMode('sketch')">
             智能线稿<span class="sub">纯线稿</span>
@@ -400,11 +400,12 @@
         </div>
 
         <p class="tip-bar">
-          提示：门店热敏精度有限，<strong>线条太细可能会打印成空白</strong>；「日漫原画」会自动加粗细外轮廓，并保护五官细节不糊团。
+          提示：门店热敏精度有限，<strong>线条太细可能会打印成空白</strong>；「Miraling TastyMagic」会自动匀滑加粗细轮廓，并保护五官细节不糊团。
         </p>
 
-        <!-- 自研日漫原画参数 -->
+        <!-- 自研 Miraling TastyMagic 参数 -->
         <div class="controls-pane" id="paneManga">
+          <p class="muted" style="margin:0 0 8px;color:var(--text-2);font-weight:500">《泠宝让图片变得可口的魔法》</p>
           <div class="slider">
             <div class="lab"><span>线条细节阈值（越小浅色发丝/补边越丰富）</span><span class="val" id="mgDetVal">10</span></div>
             <input type="range" id="mgDet" min="6" max="24" step="1" value="10" oninput="onTone()">
@@ -795,7 +796,7 @@ function draw(opts) {
     drawNow(false);
     return;
   }
-  setLoading(true, heavy ? '正在渲染日漫原画…' : '正在渲染…');
+  setLoading(true, heavy ? '正在施放 Miraling TastyMagic…' : '正在渲染…');
   const wait = opts.debounce ? 150 : 0;
   renderTimer = setTimeout(() => {
     renderRaf = requestAnimationFrame(() => {
