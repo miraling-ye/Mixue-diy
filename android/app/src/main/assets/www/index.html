@@ -287,6 +287,43 @@
     background: rgba(17, 24, 39, 0.92); color: #fff; padding: 8px 15px;
     border-radius: 999px; font-size: 12px; z-index: 99; display: none;
   }
+  /* 渲染加载动画遮罩 */
+  .render-loading {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.58);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    z-index: 12;
+    pointer-events: none;
+  }
+  .render-loading.show { display: flex; }
+  .loading-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.96);
+    border: 1px solid var(--border);
+    box-shadow: 0 6px 18px rgba(16, 24, 40, 0.12);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text);
+  }
+  .spinner {
+    width: 14px;
+    height: 14px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    border: 2px solid var(--border-strong);
+    border-top-color: var(--ink);
+    animation: mixueSpin 0.65s linear infinite;
+  }
+  @keyframes mixueSpin { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body>
@@ -308,6 +345,9 @@
     <div class="canvas-area">
       <div class="canvas-wrap">
         <canvas id="canvas" width="900" height="1230"></canvas>
+        <div class="render-loading" id="renderLoading">
+          <div class="loading-pill"><span class="spinner"></span><span id="loadingText">正在渲染…</span></div>
+        </div>
         <label class="empty-overlay" id="emptyOverlay">
           <span class="empty-icon">+</span>
           <strong>点击从相册选图</strong>
@@ -720,25 +760,68 @@ function syncUI() {
   $('#emptyOverlay').style.display = state.image ? 'none' : 'flex';
 }
 
-function draw() {
+let renderTimer = null, renderRaf = 0, renderSeq = 0;
+
+function setLoading(on, text) {
+  const el = $('#renderLoading');
+  if (!el) return;
+  if (text) $('#loadingText').textContent = text;
+  el.classList.toggle('show', !!on);
+}
+
+function drawNow(previewOrig) {
   const cv = $('#canvas'), ctx = cv.getContext('2d');
   ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height);
   if (!state.image) return;
-  const data = state.comparing
+  const data = (state.comparing || previewOrig)
     ? E.renderOriginal(state.image, state.view)
     : E.renderBase(state.image, state.tone, state.view);
   ctx.putImageData(data, 0, 0);
 }
 
+function draw(opts) {
+  opts = opts || {};
+  clearTimeout(renderTimer);
+  if (renderRaf) { cancelAnimationFrame(renderRaf); renderRaf = 0; }
+  const seq = ++renderSeq;
+  if (!state.image || state.comparing || opts.previewOrig) {
+    setLoading(false);
+    drawNow(!!opts.previewOrig);
+    return;
+  }
+  const heavy = state.tone.toneMode === 'manga';
+  if (!heavy && !opts.debounce) {
+    setLoading(false);
+    drawNow(false);
+    return;
+  }
+  setLoading(true, heavy ? '正在渲染日漫原画…' : '正在渲染…');
+  const wait = opts.debounce ? 150 : 0;
+  renderTimer = setTimeout(() => {
+    renderRaf = requestAnimationFrame(() => {
+      renderRaf = 0;
+      setTimeout(() => {
+        if (seq !== renderSeq) return;
+        try {
+          drawNow(false);
+        } finally {
+          if (seq === renderSeq) setLoading(false);
+        }
+      }, 16);
+    });
+  }, wait);
+}
+
 function pickImage(file) {
   if (!file) return;
+  setLoading(true, '正在读取图片…');
   E.importImage(file).then(img => {
     state.image = img; state.imageName = file.name || '相册图片';
     state.view = { fit: state.view.fit, rotate: 0, offsetX: 0, offsetY: 0, zoom: 1 };
     const t = E.autoThreshold(img, state.view);
     if (t !== undefined) state.tone.threshold = E.snapBinaryThreshold(t);
     syncUI(); draw();
-  }).catch(e => toast('读取失败: ' + e.message));
+  }).catch(e => { setLoading(false); toast('读取失败: ' + e.message); });
 }
 
 function setFit(f) { state.view.fit = f; state.view.offsetX = 0; state.view.offsetY = 0; state.view.zoom = 1; syncUI(); draw(); }
@@ -788,7 +871,7 @@ function onTone() {
   t.threshold = t.toneMode === 'binary' ? sv : 260 - sv;
   t.binBold = parseInt($('#binBold').value, 10);
   t.density = parseInt($('#den').value, 10);
-  syncUI(); draw();
+  syncUI(); draw({ debounce: true });
 }
 
 function autoTone() {
@@ -817,20 +900,24 @@ function autoTone() {
   cv.addEventListener('pointermove', e => {
     if (!pts.has(e.pointerId) || !state.image) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const fastOrig = state.tone.toneMode === 'manga';
     if (pts.size === 1) {
       const k = cv.clientWidth / cv.width;
       const b = E.offsetBounds(state.image, state.view);
       state.view.offsetX = clamp(ox + (e.clientX - sx) / k, -b.maxX, b.maxX);
       state.view.offsetY = clamp(oy + (e.clientY - sy) / k, -b.maxY, b.maxY);
-      draw();
+      draw({ previewOrig: fastOrig });
     } else if (pts.size === 2 && startDist > 10) {
       const a = Array.from(pts.values());
       const dist = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
       state.view.zoom = clamp(startZoom * (dist / startDist), 0.5, 2.5);
-      draw();
+      draw({ previewOrig: fastOrig });
     }
   });
-  const end = e => { pts.delete(e.pointerId); };
+  const end = e => {
+    const had = pts.delete(e.pointerId);
+    if (had && pts.size === 0 && state.image && state.tone.toneMode === 'manga') draw();
+  };
   cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
 })();
 
@@ -848,14 +935,22 @@ function uploadNow(cleanup) {
   $('#upBtn').disabled = true;
   $('#upHint').textContent = '正在编码 1-bit PNG…';
   pendingAction = cleanup ? 'upload_clean' : 'upload';
-  N.renderStrict(exportCanvasBase64());
+  setLoading(true, '正在编码 1-bit 成品…');
+  requestAnimationFrame(() => setTimeout(() => {
+    try { N.renderStrict(exportCanvasBase64()); }
+    finally { setLoading(false); }
+  }, 16));
 }
 
 function saveGallery() {
   if (!state.image) { toast('请先选择图片'); return; }
   if (!N) { toast('请在 Android App 中使用'); return; }
   pendingAction = 'gallery';
-  N.renderStrict(exportCanvasBase64());
+  setLoading(true, '正在生成相册图片…');
+  requestAnimationFrame(() => setTimeout(() => {
+    try { N.renderStrict(exportCanvasBase64()); }
+    finally { setLoading(false); }
+  }, 16));
 }
 
 function sendCode() {

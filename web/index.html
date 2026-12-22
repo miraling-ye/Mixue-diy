@@ -220,6 +220,44 @@
   .empty-overlay strong { font-size: 14px; font-weight: 600; color: var(--text); }
   .empty-overlay span { font-size: 12px; color: var(--text-3); }
 
+  /* 渲染加载动画遮罩 */
+  .render-loading {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.58);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    z-index: 12;
+    pointer-events: none;
+  }
+  .render-loading.show { display: flex; }
+  .loading-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.96);
+    border: 1px solid var(--border);
+    box-shadow: 0 6px 20px rgba(16, 24, 40, 0.12);
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text);
+  }
+  .spinner {
+    width: 15px;
+    height: 15px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    border: 2px solid var(--border-strong);
+    border-top-color: var(--ink);
+    animation: mixueSpin 0.65s linear infinite;
+  }
+  @keyframes mixueSpin { to { transform: rotate(360deg); } }
+
   .stage-bar {
     display: flex;
     align-items: center;
@@ -596,6 +634,9 @@
       <div class="canvas-frame" id="dropZone">
         <div class="canvas-wrap">
           <canvas id="canvas" width="900" height="1230"></canvas>
+          <div class="render-loading" id="renderLoading">
+            <div class="loading-pill"><span class="spinner"></span><span id="loadingText">正在渲染…</span></div>
+          </div>
           <label class="empty-overlay" id="emptyOverlay">
             <span class="empty-icon">+</span>
             <strong>点击选择、拖拽或 Ctrl+V 粘贴图片</strong>
@@ -1121,7 +1162,16 @@ function syncUI() {
   $('#zoomWrap').style.display = hasImg ? 'block' : 'none';
 }
 
-function draw() {
+let renderTimer = null, renderRaf = 0, renderSeq = 0;
+
+function setLoading(on, text) {
+  const el = $('#renderLoading');
+  if (!el) return;
+  if (text) $('#loadingText').textContent = text;
+  el.classList.toggle('show', !!on);
+}
+
+function drawNow(previewOrig) {
   const cv = $('#canvas'), ctx = cv.getContext('2d');
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, cv.width, cv.height);
@@ -1129,17 +1179,19 @@ function draw() {
     $('#stageInfo').textContent = '900 × 1230';
     return;
   }
-  const data = state.comparing
+  const data = (state.comparing || previewOrig)
     ? E.renderOriginal(state.image, state.view)
     : E.renderBase(state.image, state.tone, state.view);
   ctx.putImageData(data, 0, 0);
   const t = state.tone;
   if (state.comparing) {
     $('#stageInfo').textContent = '原图对比';
+  } else if (previewOrig) {
+    $('#stageInfo').textContent = '调整取景中，松手后自动渲染…';
   } else if (t.toneMode === 'manga') {
     $('#stageInfo').textContent = t.mangaTone
-      ? `日漫原画 · 细节 ${t.mangaDetail} · 控粗 ${t.mangaBold}px · 45°斜网点 ${t.mangaPitch}px`
-      : `日漫纯线稿 · 细节 ${t.mangaDetail} · 控粗 ${t.mangaBold}px`;
+      ? `日漫原画 · 细节 ${t.mangaDetail} · 笔刷 ${t.mangaBold} 档 · 45°斜网点 ${t.mangaPitch}px`
+      : `日漫纯线稿 · 细节 ${t.mangaDetail} · 笔刷 ${t.mangaBold} 档`;
   } else if (t.toneMode === 'bluenoise') {
     $('#stageInfo').textContent = `蓝噪声 ${t.bnScale}×点距 · 锁边 ${Number(t.bnEdgeLock).toFixed(2)} · 白点 ${t.bnHi}`;
   } else if (t.toneMode === 'atkinson') {
@@ -1153,6 +1205,39 @@ function draw() {
   } else {
     $('#stageInfo').textContent = `黑白二值 · 阈值 ${t.threshold} · 加粗 ${t.binBold}px`;
   }
+}
+
+function draw(opts) {
+  opts = opts || {};
+  clearTimeout(renderTimer);
+  if (renderRaf) { cancelAnimationFrame(renderRaf); renderRaf = 0; }
+  const seq = ++renderSeq;
+  if (!state.image || state.comparing || opts.previewOrig) {
+    setLoading(false);
+    drawNow(!!opts.previewOrig);
+    return;
+  }
+  const heavy = state.tone.toneMode === 'manga';
+  if (!heavy && !opts.debounce) {
+    setLoading(false);
+    drawNow(false);
+    return;
+  }
+  setLoading(true, heavy ? '正在渲染日漫原画…' : '正在渲染…');
+  const wait = opts.debounce ? 140 : 0;
+  renderTimer = setTimeout(() => {
+    renderRaf = requestAnimationFrame(() => {
+      renderRaf = 0;
+      setTimeout(() => {
+        if (seq !== renderSeq) return;
+        try {
+          drawNow(false);
+        } finally {
+          if (seq === renderSeq) setLoading(false);
+        }
+      }, 16);
+    });
+  }, wait);
 }
 
 function applyImage(img, name) {
@@ -1173,8 +1258,9 @@ function applyImage(img, name) {
 
 function pickImage(file) {
   if (!file) return;
+  setLoading(true, '正在读取图片…');
   E.importImage(file).then(img => applyImage(img, file.name || 'image.png'))
-    .catch(e => alert('读取图片失败：' + e.message));
+    .catch(e => { setLoading(false); alert('读取图片失败：' + e.message); });
 }
 
 function resetImage() {
@@ -1182,13 +1268,13 @@ function resetImage() {
   $('#imgName').textContent = '未选择原图'; $('#imgSize').textContent = '';
   $('#fileInput').value = '';
   $('#outBox').style.display = 'none';
-  syncUI(); draw(); markDirty();
+  syncUI(); draw({ debounce: true }); markDirty();
 }
 
 function setFit(f) { state.view.fit = f; state.view.offsetX = 0; state.view.offsetY = 0; state.view.zoom = 1; syncUI(); draw(); markDirty(); }
 function rotate() { state.view.rotate = (state.view.rotate + 90) % 360; state.view.offsetX = 0; state.view.offsetY = 0; syncUI(); draw(); markDirty(); }
 function resetView() { state.view.offsetX = 0; state.view.offsetY = 0; state.view.zoom = 1; syncUI(); draw(); markDirty(); }
-function onZoom() { state.view.zoom = parseFloat($('#zoom').value); syncUI(); draw(); markDirty(); }
+function onZoom() { state.view.zoom = parseFloat($('#zoom').value); syncUI(); draw({ debounce: true }); markDirty(); }
 function setCompare(on) { if (!state.image) return; state.comparing = on; draw(); }
 
 function setMode(m) { state.tone.toneMode = m; syncUI(); draw(); markDirty(); }
@@ -1235,7 +1321,7 @@ function onTone() {
   t.binBold = parseInt($('#binBold').value, 10);
   t.density = parseInt($('#den').value, 10);
 
-  syncUI(); draw(); markDirty();
+  syncUI(); draw({ debounce: true }); markDirty();
 }
 
 function autoTone() {
@@ -1244,7 +1330,7 @@ function autoTone() {
   if (t === undefined) { $('#autoMsg').textContent = '画面明暗单一'; return; }
   state.tone.threshold = E.snapBinaryThreshold(t);
   $('#autoMsg').textContent = '大津建议 ' + state.tone.threshold;
-  syncUI(); draw(); markDirty();
+  syncUI(); draw({ debounce: true }); markDirty();
 }
 
 // 拖拽上传 + 全局粘贴
@@ -1290,9 +1376,14 @@ function autoTone() {
     const b = E.offsetBounds(state.image, state.view);
     state.view.offsetX = clamp(ox + (e.clientX - sx) / k, -b.maxX, b.maxX);
     state.view.offsetY = clamp(oy + (e.clientY - sy) / k, -b.maxY, b.maxY);
-    draw(); markDirty();
+    draw({ previewOrig: state.tone.toneMode === 'manga' }); markDirty();
   });
-  const stop = () => { if (!dragging) return; dragging = false; cv.classList.remove('drag'); };
+  const stop = () => {
+    if (!dragging) return;
+    dragging = false;
+    cv.classList.remove('drag');
+    if (state.tone.toneMode === 'manga') draw();
+  };
   cv.addEventListener('pointerup', stop); cv.addEventListener('pointercancel', stop);
 })();
 
@@ -1300,26 +1391,32 @@ function autoTone() {
 async function renderStrict() {
   if (!state.image) { alert('请先选择一张原图'); return; }
   const ver = state.version;
-  const data = E.renderBase(state.image, state.tone, state.view);
-  const off = document.createElement('canvas');
-  off.width = E.CUP_WIDTH; off.height = E.CUP_HEIGHT;
-  off.getContext('2d').putImageData(data, 0, 0);
-  const blob = E.canvasToBlob(off, 'image/png');
-  const fd = new FormData();
-  fd.append('file', blob, 'render.png');
-  fd.append('params', JSON.stringify({ tone: state.tone, view: state.view }));
-  const r = await fetch('/api/render', { method: 'POST', body: fd });
-  const j = await r.json();
-  if (!j.success) { alert(j.error); return j; }
-  outB64 = j.b64; outSha = j.sha256;
-  $('#outBox').style.display = 'block';
-  $('#outMeta').textContent = `${(j.bytes / 1024).toFixed(1)} KB · sha256 ${j.sha256.slice(0, 12)}`;
-  $('#outNotes').innerHTML = j.notes.map(n =>
-    `<span class="pill ${n.startsWith('PASS') ? 'ok' : 'err'}">${n.replace(/^(PASS|FAIL)\s+/, '')}</span>`
-  ).join('');
-  if (state.version !== ver) markDirty(); else clearDirty();
-  refresh();
-  return j;
+  setLoading(true, '正在编码严格 1-bit PNG…');
+  await new Promise(r => requestAnimationFrame(() => setTimeout(r, 16)));
+  try {
+    const data = E.renderBase(state.image, state.tone, state.view);
+    const off = document.createElement('canvas');
+    off.width = E.CUP_WIDTH; off.height = E.CUP_HEIGHT;
+    off.getContext('2d').putImageData(data, 0, 0);
+    const blob = E.canvasToBlob(off, 'image/png');
+    const fd = new FormData();
+    fd.append('file', blob, 'render.png');
+    fd.append('params', JSON.stringify({ tone: state.tone, view: state.view }));
+    const r = await fetch('/api/render', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (!j.success) { alert(j.error); return j; }
+    outB64 = j.b64; outSha = j.sha256;
+    $('#outBox').style.display = 'block';
+    $('#outMeta').textContent = `${(j.bytes / 1024).toFixed(1)} KB · sha256 ${j.sha256.slice(0, 12)}`;
+    $('#outNotes').innerHTML = j.notes.map(n =>
+      `<span class="pill ${n.startsWith('PASS') ? 'ok' : 'err'}">${n.replace(/^(PASS|FAIL)\s+/, '')}</span>`
+    ).join('');
+    if (state.version !== ver) markDirty(); else clearDirty();
+    refresh();
+    return j;
+  } finally {
+    setLoading(false);
+  }
 }
 
 function downloadOut() {
