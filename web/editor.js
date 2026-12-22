@@ -1351,10 +1351,11 @@
       }
     }
 
-    var baseR = 1.24, strongR = 1.60;
-    if (mBold === 0) { baseR = 0.85; strongR = 1.12; }
-    else if (mBold === 1) { baseR = 1.06; strongR = 1.36; }
-    else if (mBold >= 3) { baseR = 1.50; strongR = 1.94; }
+    var baseR = 1.68, strongR = 1.98;
+    if (mBold === 0) { baseR = 1.05; strongR = 1.25; }
+    else if (mBold === 1) { baseR = 1.35; strongR = 1.60; }
+    else if (mBold >= 3) { baseR = 2.05; strongR = 2.40; }
+    var minThermalR = baseR * 0.84;
 
     var inkField = new Float32Array(n);
     function stampDisk(scx, scy, rad) {
@@ -1380,9 +1381,10 @@
         if (!skel[ki]) continue;
         var kt = clampRange((smoothPeak[ki] - dThr) / (dThr * 2.2), 0.0, 1.0);
         var krad = baseR + kt * (strongR - baseR);
-        var denSlim = clampRange((skelDen[ki] - 0.055) / 0.14, 0.0, 1.0);
-        krad *= 1.0 - 0.30 * denSlim;
-        if (tipDist[ki] < 3) krad *= 0.60 + 0.13 * tipDist[ki];
+        var denSlim = clampRange((skelDen[ki] - 0.06) / 0.14, 0.0, 1.0);
+        krad *= 1.0 - 0.12 * denSlim;
+        if (tipDist[ki] < 3) krad *= 0.84 + 0.055 * tipDist[ki];
+        if (krad < minThermalR) krad = minThermalR;
         stampDisk(xk, yk, krad);
         for (var cdi = 0; cdi < 4; cdi++) {
           var knx = xk + capDirs[cdi][0], kny = yk + capDirs[cdi][1];
@@ -1481,9 +1483,9 @@
 
         var t = clampRange((effCut - surfL) / toneSpan, 0.0, 1.0);
         var tCurve = Math.pow(t, 1.32);
-        if (tCurve < 0.030) continue;
+        if (tCurve < 0.045) continue;
 
-        var duty = 0.075 + tCurve * 0.79;
+        var duty = 0.145 + tCurve * 0.72;
         if (surfL < 38.0) { out[oidx] = 1; continue; }
         if (duty > 0.85) duty = 0.85;
 

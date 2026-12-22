@@ -2253,18 +2253,19 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 		}
 	}
 
-	baseR := 1.24
-	strongR := 1.60
+	baseR := 1.68
+	strongR := 1.98
 	switch boldLevel {
 	case 0:
-		baseR, strongR = 0.85, 1.12
+		baseR, strongR = 1.05, 1.25
 	case 1:
-		baseR, strongR = 1.06, 1.36
+		baseR, strongR = 1.35, 1.60
 	case 2:
-		baseR, strongR = 1.24, 1.60
+		baseR, strongR = 1.68, 1.98
 	default:
-		baseR, strongR = 1.50, 1.94
+		baseR, strongR = 2.05, 2.40
 	}
+	minThermalR := baseR * 0.84
 
 	inkField := make([]float32, n)
 	stampDisk := func(cx, cy, rad float64) {
@@ -2294,10 +2295,13 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 			}
 			t := clampFloat((smoothPeak[i]-detailThr)/(detailThr*2.2), 0.0, 1.0)
 			rad := baseR + t*(strongR-baseR)
-			denSlim := clampFloat((skelDen[i]-0.055)/0.14, 0.0, 1.0)
-			rad *= 1.0 - 0.30*denSlim
+			denSlim := clampFloat((skelDen[i]-0.06)/0.14, 0.0, 1.0)
+			rad *= 1.0 - 0.12*denSlim
 			if tipDist[i] < 3 {
-				rad *= 0.60 + 0.13*float64(tipDist[i])
+				rad *= 0.84 + 0.055*float64(tipDist[i])
+			}
+			if rad < minThermalR {
+				rad = minThermalR
 			}
 			fx, fy := float64(x), float64(y)
 			stampDisk(fx, fy, rad)
@@ -2430,11 +2434,11 @@ func MangaInkMask(canvas *image.RGBA, luma []float64, w, h int, detailThr, inkBl
 
 			t := clampFloat((effCutoff-surfL)/toneSpan, 0.0, 1.0)
 			tCurve := math.Pow(t, 1.32)
-			if tCurve < 0.030 {
+			if tCurve < 0.045 {
 				continue
 			}
 
-			duty := 0.075 + tCurve*0.79
+			duty := 0.145 + tCurve*0.72
 			if surfL < 38.0 {
 				out[idx] = true
 				continue
