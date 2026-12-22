@@ -352,10 +352,12 @@
     border: 1px solid var(--border);
     background: var(--surface);
     border-radius: 11px;
-    padding: 10px 12px;
+    padding: 10px 11px;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 4px;
+    min-width: 0;
+    overflow: hidden;
   }
   .mode-card:hover {
     border-color: var(--border-strong);
@@ -370,12 +372,17 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    width: 100%;
+    min-width: 0;
   }
   .mode-card .mc-name {
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 600;
     color: var(--text);
+    white-space: normal;
+    line-height: 1.25;
   }
   .mode-card .mc-desc {
     font-size: 11px;
@@ -689,8 +696,8 @@
 
         <div class="mode-grid">
           <button class="mode-card" id="modeManga" onclick="setMode('manga')">
-            <div class="mc-top"><span class="mc-name">Miraling TastyMagic</span><span class="tag">自研·推荐</span></div>
-            <span class="mc-desc">《泠宝让图片变得可口的魔法》</span>
+            <div class="mc-top"><span class="mc-name">Miraling TastyMagic</span><span class="tag">推荐</span></div>
+            <span class="mc-desc">泠宝让图片变得可口的魔法</span>
           </button>
           <button class="mode-card" id="modeSketch" onclick="setMode('sketch')">
             <div class="mc-top"><span class="mc-name">智能线稿</span><span class="tag">纯线稿</span></div>
@@ -720,7 +727,7 @@
 
         <!-- 自研 Miraling TastyMagic 参数 -->
         <div class="controls-pane" id="paneManga">
-          <p class="muted" style="margin:0 0 10px;color:var(--text-2);font-weight:500">《泠宝让图片变得可口的魔法》</p>
+          <p class="muted" style="margin:0 0 10px;color:var(--text-2);font-weight:500">泠宝让图片变得可口的魔法</p>
           <div class="slider">
             <div class="lab"><span>线条细节阈值（越小浅色发丝/补边越丰富）</span><span class="val" id="mgDetVal">10</span></div>
             <input type="range" id="mgDet" min="6" max="24" step="1" value="10" oninput="onTone()">
