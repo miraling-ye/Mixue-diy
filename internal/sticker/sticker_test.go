@@ -176,6 +176,28 @@ func TestToStrictBytesAndFormats(t *testing.T) {
 			t.Fatalf("preset %s format check failed: %v", pname, notes)
 		}
 	}
+
+	// 10. eXIf chunk presence, RefreshExif preservation, and missing-eXIf rejection
+	refreshed := RefreshExif(b)
+	if ok, notes := CheckFormat(refreshed); !ok {
+		t.Fatalf("RefreshExif output failed CheckFormat: %v", notes)
+	}
+	var noExif bytes.Buffer
+	noExif.Write(b[:8])
+	for pos := 8; pos+12 <= len(b); {
+		ln := int(binary.BigEndian.Uint32(b[pos : pos+4]))
+		typ := string(b[pos+4 : pos+8])
+		if typ != "eXIf" {
+			noExif.Write(b[pos : pos+12+ln])
+		}
+		pos += 12 + ln
+	}
+	if ok, _ := CheckFormat(noExif.Bytes()); ok {
+		t.Errorf("CheckFormat should reject PNG without eXIf chunk")
+	}
+	if ok, notes := CheckFormat(RefreshExif(noExif.Bytes())); !ok {
+		t.Fatalf("RefreshExif should restore missing eXIf chunk: %v", notes)
+	}
 }
 
 func fillRect(img *image.RGBA, x0, y0, x1, y1 int, c color.RGBA) {

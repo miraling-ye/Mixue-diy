@@ -1,6 +1,7 @@
 package com.mixuediy.app
 
 import android.os.Build
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -17,6 +18,7 @@ class MixueApi {
     companion object {
         const val SALT = "c274bac6493544b89d9c4f9d8d542b84"
         const val BASE_API = "https://mxsa.mxbc.net/api"
+        const val H5_ORIGIN = "https://mxsa-h5.mxbc.net"
         const val H5_CUP_BASE = "https://mxsa-h5.mxbc.net/#/cup-sticker"
         const val H5_CAPTCHA_URL = "https://mxsa-h5.mxbc.net/#/captcha?id=1ok2es7s&h5Jump=1"
         const val MIXUE_UA_SUFFIX = "mxsa_mxbc"
@@ -116,14 +118,43 @@ class MixueApi {
         return HttpResult(code, text, conn.headerFields ?: emptyMap())
     }
 
+    private fun deriveCid(jwt: String): String {
+        if (jwt.isEmpty()) return ""
+        return runCatching {
+            val seg = jwt.split(".").getOrNull(1) ?: return ""
+            val decoded = Base64.decode(seg, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            val sub = JSONObject(String(decoded, Charsets.UTF_8)).optString("sub", "").trim()
+            for (pref in listOf("wxmini_", "phone_", "wx_")) {
+                if (sub.startsWith(pref)) return sub.removePrefix(pref)
+            }
+            if (sub.all { it.isDigit() }) sub else ""
+        }.getOrDefault("")
+    }
+
+    private fun effectiveCid(): String = cid.ifEmpty { deriveCid(token) }
+
+    private fun applyEnvelopeHeaders(conn: HttpURLConnection, withJsonContentType: Boolean) {
+        conn.setRequestProperty("Accept", "application/json, text/plain, */*")
+        conn.setRequestProperty("Accept-Language", "zh-CN")
+        conn.setRequestProperty("Origin", H5_ORIGIN)
+        conn.setRequestProperty("Referer", "$H5_ORIGIN/")
+        conn.setRequestProperty("Sec-Fetch-Site", "same-site")
+        conn.setRequestProperty("Sec-Fetch-Mode", "cors")
+        conn.setRequestProperty("Sec-Fetch-Dest", "empty")
+        conn.setRequestProperty("User-Agent", webViewUA)
+        if (withJsonContentType) {
+            conn.setRequestProperty("Content-Type", "application/json;charset=UTF-8")
+        }
+        val c = effectiveCid()
+        if (c.isNotEmpty()) conn.setRequestProperty("x-ssos-cid", c)
+        if (token.isNotEmpty()) conn.setRequestProperty("Access-Token", token)
+    }
+
     fun getSigned(path: String, extra: Map<String, Any?> = emptyMap()): HttpResult {
         val p = buildParams(extra)
         val qs = p.keys.sorted().joinToString("&") { k -> "$k=${serializeValue(p[k])}" }
         val conn = openConn("$BASE_API$path?$qs", "GET")
-        conn.setRequestProperty("Content-Type", "application/json;charset=utf-8")
-        conn.setRequestProperty("x-ssos-cid", cid)
-        if (token.isNotEmpty()) conn.setRequestProperty("Access-Token", token)
-        conn.setRequestProperty("User-Agent", webViewUA)
+        applyEnvelopeHeaders(conn, false)
         return try {
             readStream(conn)
         } finally {
@@ -131,20 +162,24 @@ class MixueApi {
         }
     }
 
-    fun postSigned(path: String, extra: Map<String, Any?>, retries: Int = 3): HttpResult {
+    fun postSigned(path: String, extra: Map<String, Any?>, retries: Int = 3, keyOrder: List<String>? = null): HttpResult {
         val p = buildParams(extra)
         val json = JSONObject()
-        for ((k, v) in p) json.put(k, v)
+        if (keyOrder != null) {
+            for (k in keyOrder) {
+                if (p.containsKey(k)) json.put(k, p[k])
+            }
+        }
+        for ((k, v) in p) {
+            if (!json.has(k)) json.put(k, v)
+        }
         val payload = json.toString().toByteArray(Charsets.UTF_8)
 
         var last = HttpResult(0, "", emptyMap())
         for (attempt in 0 until retries) {
             val conn = openConn("$BASE_API$path", "POST")
             conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json;charset=utf-8")
-            conn.setRequestProperty("x-ssos-cid", cid)
-            if (token.isNotEmpty()) conn.setRequestProperty("Access-Token", token)
-            conn.setRequestProperty("User-Agent", webViewUA)
+            applyEnvelopeHeaders(conn, true)
             try {
                 conn.outputStream.use { it.write(payload) }
                 last = readStream(conn)
@@ -260,6 +295,9 @@ class MixueApi {
         val conn = openConn(urlStr, "PUT")
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "")
+        conn.setRequestProperty("Origin", H5_ORIGIN)
+        conn.setRequestProperty("Referer", "$H5_ORIGIN/")
+        conn.setRequestProperty("User-Agent", webViewUA)
         return try {
             conn.outputStream.use { it.write(data) }
             val res = readStream(conn)
@@ -269,11 +307,13 @@ class MixueApi {
         }
     }
 
-    fun uploadAndVerify(pngData: ByteArray, cleanup: Boolean, log: (String) -> Unit): Boolean {
+    fun uploadAndVerify(rawPngData: ByteArray, cleanup: Boolean, log: (String) -> Unit): Boolean {
         if (token.isEmpty()) {
             log("未登录，请先在账号区完成短信登录")
             return false
         }
+        val pngData = Png1Bit.refreshExif(rawPngData)
+        log("[0] 已刷新 PNG eXIf 时间戳为当前时刻")
         val localSha = Png1Bit.sha256Hex(pngData)
         log("待上传: ${pngData.size} bytes sha256=${localSha.take(12)}…")
 
@@ -282,6 +322,18 @@ class MixueApi {
         if (!okFmt) {
             log("格式自检未通过，拒绝上传")
             return false
+        }
+
+        // 0.5) Activity switch pre-check (permitWork)
+        val cfgRes = getSigned("/v1/cupsticker/config")
+        val cfgData = runCatching { JSONObject(cfgRes.body).optJSONObject("data") }.getOrNull()
+        if (cfgData != null && cfgData.has("permitWork") && !cfgData.isNull("permitWork")) {
+            val pw = cfgData.opt("permitWork")?.toString().orEmpty()
+            log("[0.5] 活动配置: permitWork=$pw status=${cfgData.opt("status")} ${cfgData.optString("marketingName", "")}")
+            if (pw != "1") {
+                log("服务端当前暂不支持创作作品 (permitWork=$pw)，已停止上传")
+                return false
+            }
         }
 
         // 1) getSignedUrl
@@ -307,11 +359,21 @@ class MixueApi {
         log("[3] 回读对象 HTTP $getStatus -> L1b ${if (okL1b) "PASS" else "FAIL"}")
 
         // 4) work/save (L2)
-        val saveRes = postSigned("/v1/cupsticker/work/save", mapOf("imageUrl" to imageUrl), retries = 2)
+        val saveRes = postSigned(
+            "/v1/cupsticker/work/save",
+            mapOf("imageUrl" to imageUrl),
+            retries = 2,
+            keyOrder = listOf("imageUrl", "sign", "s", "stamp")
+        )
         val saveObj = runCatching { JSONObject(saveRes.body) }.getOrNull()
         val okSave = saveRes.status == 200 && saveObj?.optInt("code", -1) == 0
         var workId = saveObj?.opt("data")?.toString().orEmpty()
-        log("[4] work/save HTTP ${saveRes.status} id=$workId -> L2 ${if (okSave) "PASS" else "FAIL"}")
+        val saveMsg = saveObj?.optString("msg", "").orEmpty()
+        if (!okSave && saveMsg.isNotEmpty()) {
+            log("[4] work/save HTTP ${saveRes.status} code=${saveObj?.opt("code")} msg=$saveMsg -> L2 FAIL")
+        } else {
+            log("[4] work/save HTTP ${saveRes.status} id=$workId -> L2 ${if (okSave) "PASS" else "FAIL"}")
+        }
 
         // 5) work/list (L3)
         val (listOk, works) = listWorks()

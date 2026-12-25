@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"hash/crc32"
 	"image/png"
+	"regexp"
+	"time"
 )
 
 const (
@@ -17,6 +20,76 @@ const (
 )
 
 var pngMagic = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+
+// Official H5 canvas 200-byte big-endian TIFF eXIf template (DateTime / DateTimeOriginal /
+// DateTimeDigitized + OffsetTime*). Server work/save pre-check requires a fresh eXIf timestamp.
+var (
+	exifTemplate, _ = hex.DecodeString(
+		"4d4d002a0000000800020132000200000014000000748769000400000001000000260000000000069000000700000004" +
+			"3032333290030002000000140000008890040002000000140000009c9010000200000007000000b09011000200000007" +
+			"000000b89012000200000007000000c000000000323032363a31323a32352031373a30363a303900323032363a31323a" +
+			"32352031373a30363a303900323032363a31323a32352031373a30363a3039002b30383a303000002b30383a30300000" +
+			"2b30383a30300000")
+	exifDateRe = regexp.MustCompile(`\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}`)
+	exifTzRe   = regexp.MustCompile(`[+-]\d{2}:\d{2}`)
+)
+
+func buildExifChunk(now time.Time) []byte {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	when := now.Format("2006:01:02 15:04:05")
+	_, offSec := now.Zone()
+	sign := "+"
+	if offSec < 0 {
+		sign = "-"
+		offSec = -offSec
+	}
+	tz := fmt.Sprintf("%s%02d:%02d", sign, offSec/3600, (offSec%3600)/60)
+	data := exifDateRe.ReplaceAll(exifTemplate, []byte(when))
+	data = exifTzRe.ReplaceAll(data, []byte(tz))
+	return makeChunk("eXIf", data)
+}
+
+// RefreshExif strips any existing eXIf chunk and inserts a fresh eXIf chunk right after pHYs
+// (or after IHDR if pHYs is absent) with the current local timestamp. Pixel bytes are unchanged.
+func RefreshExif(data []byte) []byte {
+	if len(data) < 8 || !bytes.Equal(data[:8], pngMagic) {
+		return data
+	}
+	chunk := buildExifChunk(time.Now())
+	var out bytes.Buffer
+	out.Grow(len(data) + len(chunk))
+	out.Write(pngMagic)
+
+	hasPhys := false
+	for i := 8; i+12 <= len(data); {
+		ln := int(binary.BigEndian.Uint32(data[i : i+4]))
+		if i+12+ln > len(data) {
+			return data
+		}
+		if string(data[i+4:i+8]) == "pHYs" {
+			hasPhys = true
+		}
+		i += 12 + ln
+	}
+
+	inserted := false
+	for i := 8; i+12 <= len(data); {
+		ln := int(binary.BigEndian.Uint32(data[i : i+4]))
+		typ := string(data[i+4 : i+8])
+		end := i + 12 + ln
+		if typ != "eXIf" {
+			out.Write(data[i:end])
+		}
+		if !inserted && ((hasPhys && typ == "pHYs") || (!hasPhys && typ == "IHDR")) {
+			out.Write(chunk)
+			inserted = true
+		}
+		i = end
+	}
+	return out.Bytes()
+}
 
 func makeChunk(chunkType string, data []byte) []byte {
 	buf := make([]byte, 12+len(data))
@@ -78,6 +151,7 @@ func Pack1BitPNG(px []uint8, w, h int) ([]byte, error) {
 	out.Write(pngMagic)
 	out.Write(makeChunk("IHDR", ihdr))
 	out.Write(makeChunk("pHYs", phys))
+	out.Write(buildExifChunk(time.Now()))
 	out.Write(makeChunk("IDAT", zbuf.Bytes()))
 	out.Write(makeChunk("IEND", nil))
 	return out.Bytes(), nil
@@ -154,6 +228,18 @@ func CheckFormat(data []byte) (bool, []string) {
 			bad(fmt.Sprintf("pHYs %d/%d unit=%d ≠ 7992/7992/1（203 DPI）", xp, yp, unit))
 		} else {
 			pass("pHYs 7992/7992 unit=1 (203 DPI)")
+		}
+	}
+
+	if exifList := chunks["eXIf"]; len(exifList) == 0 {
+		bad("缺少 eXIf 块（服务端前置判定会校验该块，缺失会返回 6003）")
+	} else {
+		ex := exifList[0]
+		pass(fmt.Sprintf("eXIf 块存在 (%d bytes)", len(ex)))
+		if m := exifDateRe.Find(ex); m == nil {
+			bad("eXIf 缺少 DateTime 时间戳")
+		} else {
+			pass("eXIf DateTime = " + string(m))
 		}
 	}
 

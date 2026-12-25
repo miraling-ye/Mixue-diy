@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -22,7 +23,7 @@ import (
 )
 
 const (
-	BrowserUA  = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+	BrowserUA  = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
 	H5BaseURL  = "https://mxsa-h5.mxbc.net/#/cup-sticker"
 	FileName   = "cup-sticker-preview.png"
 	UploadScen = 2
@@ -54,12 +55,54 @@ type Work struct {
 	ImageURL string `json:"imageUrl"`
 }
 
-func (c *Client) apiHeaders() http.Header {
+// DeriveCID extracts x-ssos-cid from a JWT token's sub claim when cid is not explicitly set.
+func DeriveCID(token string) string {
+	parts := strings.Split(token, ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return ""
+	}
+	sub := strings.TrimSpace(fmt.Sprint(payload["sub"]))
+	for _, pref := range []string{"wxmini_", "phone_", "wx_"} {
+		if strings.HasPrefix(sub, pref) {
+			return strings.TrimPrefix(sub, pref)
+		}
+	}
+	for _, r := range sub {
+		if r < '0' || r > '9' {
+			return ""
+		}
+	}
+	return sub
+}
+
+func (c *Client) apiHeaders(withJSONContentType bool) http.Header {
 	tok, cid := c.Session.Creds()
+	if cid == "" && tok != "" {
+		cid = DeriveCID(tok)
+	}
 	h := http.Header{}
-	h.Set("Content-Type", "application/json;charset=utf-8")
-	h.Set("x-ssos-cid", cid)
+	h.Set("Accept", "application/json, text/plain, */*")
+	h.Set("Accept-Language", "zh-CN")
+	h.Set("Origin", H5Origin)
+	h.Set("Referer", H5Origin+"/")
+	h.Set("Sec-Fetch-Site", "same-site")
+	h.Set("Sec-Fetch-Mode", "cors")
+	h.Set("Sec-Fetch-Dest", "empty")
 	h.Set("User-Agent", BrowserUA)
+	if withJSONContentType {
+		h.Set("Content-Type", "application/json;charset=UTF-8")
+	}
+	if cid != "" {
+		h.Set("x-ssos-cid", cid)
+	}
 	if tok != "" {
 		h.Set("Access-Token", tok)
 	}
@@ -97,7 +140,7 @@ func (c *Client) GetJSON(ctx context.Context, path string, extra map[string]any)
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	req.Header = c.apiHeaders()
+	req.Header = c.apiHeaders(false)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return 0, nil, nil, err
@@ -134,7 +177,7 @@ func (c *Client) PostRaw(ctx context.Context, path string, body any, extraHeader
 		if err != nil {
 			return 0, nil, nil, nil, err
 		}
-		req.Header = c.apiHeaders()
+		req.Header = c.apiHeaders(true)
 		for k, v := range extraHeaders {
 			req.Header.Set(k, v)
 		}
@@ -197,6 +240,9 @@ func (c *Client) PutBytes(ctx context.Context, rawURL string, data []byte) (int,
 		return 0, nil, err
 	}
 	req.Header.Set("Content-Type", "")
+	req.Header.Set("Origin", H5Origin)
+	req.Header.Set("Referer", H5Origin+"/")
+	req.Header.Set("User-Agent", BrowserUA)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return 0, nil, err
@@ -293,6 +339,11 @@ func (c *Client) UploadAndVerify(ctx context.Context, pngData []byte, opts Uploa
 	if logf == nil {
 		logf = func(string) {}
 	}
+	// Refresh eXIf timestamp right before upload so work/save pre-check always sees a fresh timestamp.
+	if len(pngData) >= 8 && bytes.Equal(pngData[:8], []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}) {
+		pngData = sticker.RefreshExif(pngData)
+		logf("[0] 已刷新 PNG eXIf 时间戳为当前时刻")
+	}
 	res := UploadResult{SHA256: SHA256Hex(pngData)}
 
 	tok, _ := c.Session.Creds()
@@ -314,6 +365,23 @@ func (c *Client) UploadAndVerify(ctx context.Context, pngData []byte, opts Uploa
 		logf("    → 不符合小程序格式，拒绝上传")
 		res.Failed = []string{"FORMAT"}
 		return res
+	}
+
+	// [0.5] Activity switch pre-check (permitWork)
+	if opts.Save && !opts.DryRun {
+		if _, cfg, _, err := c.GetJSON(ctx, "/v1/cupsticker/config", nil); err == nil && cfg != nil {
+			if dataMap, ok := cfg["data"].(map[string]any); ok {
+				if pw, exists := dataMap["permitWork"]; exists && pw != nil {
+					pwStr := fmt.Sprint(pw)
+					logf(fmt.Sprintf("[0.5] 活动配置: permitWork=%s status=%v %v", pwStr, dataMap["status"], dataMap["marketingName"]))
+					if pwStr != "1" {
+						logf("    → 服务端当前暂不支持创作作品 (permitWork=" + pwStr + ")，已停止上传")
+						res.Failed = []string{"PERMIT_WORK"}
+						return res
+					}
+				}
+			}
+		}
 	}
 
 	// [1] Get presigned URL
@@ -378,8 +446,20 @@ func (c *Client) UploadAndVerify(ctx context.Context, pngData []byte, opts Uploa
 		return res
 	}
 
-	// [4] work/save (L2)
-	st, d, _, _, err = c.PostSigned(ctx, "/v1/cupsticker/work/save", map[string]any{"imageUrl": imageURL}, nil, 2)
+	// [4] work/save (L2) - official compact key order: imageUrl, sign, s, stamp
+	saveParams := BuildParams(map[string]any{"imageUrl": imageURL})
+	saveBody := struct {
+		ImageURL string `json:"imageUrl"`
+		Sign     string `json:"sign"`
+		S        int    `json:"s"`
+		Stamp    int64  `json:"stamp"`
+	}{
+		ImageURL: imageURL,
+		Sign:     fmt.Sprint(saveParams["sign"]),
+		S:        SignS,
+		Stamp:    saveParams["stamp"].(int64),
+	}
+	st, d, _, _, err = c.PostRaw(ctx, "/v1/cupsticker/work/save", saveBody, nil, 2)
 	code, okCode := TopCode(d)
 	okSave := err == nil && st == 200 && okCode && code == 0
 	var workID string
@@ -387,7 +467,11 @@ func (c *Client) UploadAndVerify(ctx context.Context, pngData []byte, opts Uploa
 		workID = fmt.Sprint(d["data"])
 	}
 	res.WorkID = workID
-	logf(fmt.Sprintf("[4] work/save HTTP %d -> code=%v data=%s", st, d["code"], workID))
+	if !okSave && d != nil && d["msg"] != nil {
+		logf(fmt.Sprintf("[4] work/save HTTP %d -> code=%v msg=%v data=%s", st, d["code"], d["msg"], workID))
+	} else {
+		logf(fmt.Sprintf("[4] work/save HTTP %d -> code=%v data=%s", st, d["code"], workID))
+	}
 	logf("    L2 服务端收下 imageUrl: " + passFail(okSave))
 
 	// [5] work/list reconciliation (L3)
